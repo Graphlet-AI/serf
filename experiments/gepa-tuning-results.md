@@ -18,7 +18,18 @@ prompt is actually better on records nothing in the run was allowed to see.
 
 ## Results
 
-### Gemini 4 Neon teacher (`models.teacher_reasoning_effort: "large"`)
+### Gemini Helium teacher (`models.teacher_reasoning_effort: "large"`)
+
+| Dataset                              | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
+| ------------------------------------ | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
+| dblp-acm (contrastive, 35-val)       |       90 |     35 |         36 | 0.9847 → 0.9887        | 0.9879 → 0.9908            |  **+0.0029** |
+| abt-buy (contrastive, 25-val)        |       22 |     25 |         25 | 0.9077 → 0.9771        | 0.9225 → 0.9527            |  **+0.0302** |
+| amazon-google (contrastive, 35-val)  |       65 |     35 |         35 | 0.8300 → 0.8555        | 0.8028 → 0.8527            |  **+0.0498** |
+| walmart-amazon (contrastive, 35-val) |      144 |     35 |         41 | 0.8811 → 0.9227        | 0.8784 → 0.9199            |  **+0.0415** |
+| dblp-scholar (contrastive, 35-val)   |      116 |     35 |         45 | 0.5758 → 0.9616        | 0.6825 → 0.9565            |  **+0.2740** |
+| **5-dataset mean (Helium `large`)**  |          |        |            | **0.8359 → 0.9411**    | **0.8548 → 0.9345**        |  **+0.0797** |
+
+### Previous Gemini 4 Neon teacher (`models.teacher_reasoning_effort: "large"`)
 
 | Dataset                              | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
 | ------------------------------------ | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
@@ -40,6 +51,69 @@ prompt is actually better on records nothing in the run was allowed to see.
 | walmart-amazon (contrastive, 35-val) |      140 |     35 |         42 | 0.8745 → 0.9471        | 0.8785 → 0.9533            |  **+0.0748** |
 | dblp-scholar (contrastive, 35-val)   |      119 |     35 |         44 | 0.6016 → 0.9685        | 0.6661 → 0.9577            |  **+0.2916** |
 | **5-dataset mean (Argon `medium`)**  |          |        |            | **0.8329 → 0.9613**    | **0.8523 → 0.9492**        |  **+0.0969** |
+
+## Gemini Helium (`large` / `"high"` reasoning effort) across all five datasets
+
+With `models.teacher: "gemini/gemini-helium"` and `models.teacher_reasoning_effort: "large"`
+(mapped to LiteLLM `reasoning_effort="high"`, `max_tokens=65536`, and
+`models.teacher_request_timeout_seconds: 360`), the reflection teacher optimizes all five
+benchmark datasets (`0.8359 → 0.9411` validation mean F1, **+0.1053**; `0.8548 → 0.9345`
+disjoint holdout mean F1, **+0.0797**; Pareto frontier mean **0.9534**):
+
+- **`dblp-acm` (`90` train / `35` val / `36` holdout blocks, `--max-metric-calls 155`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.9847**, holdout F1 **0.9879**.
+  - **Candidate 1 (Iteration 1)**: validation F1 **0.9854**, Pareto frontier **0.9872**.
+  - **Candidate 2 (Iteration 2)**: validation F1 **0.9845**, Pareto frontier **0.9898**.
+  - **Candidate 3 (Iteration 7, winner)**: validation F1 **0.9887** (**+0.0040** over baseline,
+    31 of 35 validation blocks at 1.0000), Pareto frontier **0.9898**, disjoint holdout F1
+    **0.9908** (**+0.0029** over baseline, surpassing both Neon's **0.9891** and Argon's **0.9849**).
+  - Saved `8,112 → 9,009` character instructions to `data/trained_prompts/dblp-acm_gepa.json`.
+
+- **`abt-buy` (`22` train / `25` val / `25` holdout blocks, `--max-metric-calls 155`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.9077**, holdout F1 **0.9225**.
+  - **Candidate 1 (Iteration 1)**: validation F1 **0.9693**, Pareto frontier **0.9832**.
+  - **Candidate 2 (Iteration 2, winner)**: validation F1 **0.9771** (**+0.0694** over baseline,
+    surpassing both Neon's **0.9688** and Argon's **0.9761**), Pareto frontier **0.9885**,
+    disjoint holdout F1 **0.9527** (**+0.0302** over baseline, surpassing Argon's **0.9517**).
+  - **Candidates 3 and 4 (Iterations 3 and 4)**: validation F1 **0.9571** and **0.9462**,
+    Pareto frontier **0.9885**.
+  - Saved `9,338 → 11,884` character instructions to `data/trained_prompts/abt-buy_gepa.json`.
+
+- **`amazon-google` (`65` train / `35` val / `35` holdout blocks, `--max-metric-calls 320`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.8300**, holdout F1 **0.8028**.
+  - **Candidates 1 and 2 (Iterations 1 and 2)**: validation F1 **0.8386** and **0.8067**,
+    Pareto frontier **0.8716**.
+  - **Candidate 3 (Iteration 3, winner)**: validation F1 **0.8555** (**+0.0255** over baseline,
+    surpassing Neon's **0.8430**), Pareto frontier **0.8761** (reaching **0.8828** by Iteration 7),
+    disjoint holdout F1 **0.8527** (**+0.0498** over baseline).
+  - **Candidates 4–7 (Iterations 4, 6, 7, 8)**: validation F1 `0.8261 → 0.8406 → 0.8153 → 0.8398`.
+  - Saved `8,993 → 11,416` character instructions to `data/trained_prompts/amazon-google_gepa.json`.
+
+- **`walmart-amazon` (`144` train / `35` val / `41` holdout blocks, `--max-metric-calls 480`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.8811**, holdout F1 **0.8784**.
+  - **Candidate 1 (Iteration 1)**: validation F1 **0.8962**, Pareto frontier **0.9163**.
+  - **Candidates 2–8 (Iterations 2–11)**: explored domain rules (model-number prefix/suffix
+    normalization, distributor/storefront brand aliases, scientific-notation model numbers, and
+    1-to-2 vs 1-to-3+ group bounding while preserving valid block partitions), lifting the
+    Pareto frontier to **0.9374**.
+  - **Candidate 9 (Iteration 12)**: validation F1 **0.9094**.
+  - **Candidate 10 (Iteration 13, winner)**: validation F1 **0.9227** (**+0.0416** over baseline,
+    24 of 35 validation blocks at 1.0000), Pareto frontier **0.9374**, disjoint holdout F1
+    **0.9199** (**+0.0415** over baseline) while keeping valid partition output semantics.
+  - Saved `7,315 → 20,643` character instructions to `data/trained_prompts/walmart-amazon_gepa.json`.
+
+- **`dblp-scholar` (`116` train / `35` val / `45` holdout blocks, `--max-metric-calls 320`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.5758**, holdout F1 **0.6825**.
+  - **Candidates 1–4 (Iterations 1–6)**: refined OCR corruption, swapped author initials/first
+    names (`S Sunita, T Shiby, A Rakesh` ↔ `S Sarawagi, S Thomas, R Agrawal`), and leaked
+    title/venue fields (`0.5882 → 0.6246 → 0.6085`).
+  - **Candidate 5 (Iteration 9)**: validation F1 **0.9465** (**+0.3707** over baseline),
+    Pareto frontier **0.9465**.
+  - **Candidate 6 (Iteration 10)**: validation F1 **0.9598**, Pareto frontier **0.9653**.
+  - **Candidate 7 (Iteration 12, winner)**: validation F1 **0.9616** (**+0.3858** over baseline,
+    surpassing Neon's **0.9585**), Pareto frontier **0.9687**, disjoint holdout F1 **0.9565**
+    (**+0.2740** over baseline).
+  - Saved `6,379 → 17,103` character instructions to `data/trained_prompts/dblp-scholar_gepa.json`.
 
 ## Gemini 4 Neon (`large` / `"high"` reasoning effort) across all five datasets
 
@@ -382,4 +456,32 @@ Two things follow for the setup rather than for the prompt:
   - `dblp-scholar` (`--max-metric-calls 155 --num-threads 6`): Log
     `/opt/cursor/artifacts/gepa_neon_train_dblp-scholar.log`, state
     `data/gepa_logs/dblp-scholar/d086b6bcc8ad/gepa_state.bin`, program
+    `data/trained_prompts/dblp-scholar_gepa.json`.
+- **Gemini Helium (`large`) 5-dataset training run**: Trained on branch
+  `cursor/gepa-helium-training-66f9` (`seed=42`,
+  `student=openai/gpt-oss-120b-maas`, `teacher=gemini/gemini-helium` with
+  `teacher_reasoning_effort=large` mapped to `reasoning_effort="high"`):
+  - `dblp-acm` (`--max-metric-calls 155 --num-threads 6`): Log
+    `/opt/cursor/artifacts/gepa_helium_train_dblp-acm.log`, state
+    `data/gepa_logs/dblp-acm/1116d48f7ac2/gepa_state.bin`, program
+    `data/trained_prompts/dblp-acm_gepa.json`.
+  - `abt-buy` (`--max-metric-calls 155 --num-threads 6`): Log
+    `/opt/cursor/artifacts/gepa_helium_train_abt-buy.log`, state
+    `data/gepa_logs/abt-buy/cac34b2b9445/gepa_state.bin`, program
+    `data/trained_prompts/abt-buy_gepa.json`.
+  - `amazon-google` (`--max-metric-calls 320 --num-threads 6`): Logs
+    `/opt/cursor/artifacts/gepa_helium_train_amazon-google.log` and
+    `/opt/cursor/artifacts/gepa_helium_train_amazon-google_320.log`, state
+    `data/gepa_logs/amazon-google/2f7e0f8d9dce/gepa_state.bin`, program
+    `data/trained_prompts/amazon-google_gepa.json`.
+  - `walmart-amazon` (`--max-metric-calls 480 --num-threads 6`): Logs
+    `/opt/cursor/artifacts/gepa_helium_train_walmart-amazon.log`,
+    `/opt/cursor/artifacts/gepa_helium_train_walmart-amazon_320.log`, and
+    `/opt/cursor/artifacts/gepa_helium_train_walmart-amazon_480.log`, state
+    `data/gepa_logs/walmart-amazon/aca5f403fd23/gepa_state.bin`, program
+    `data/trained_prompts/walmart-amazon_gepa.json`.
+  - `dblp-scholar` (`--max-metric-calls 320 --num-threads 6`): Logs
+    `/opt/cursor/artifacts/gepa_helium_train_dblp-scholar.log` and
+    `/opt/cursor/artifacts/gepa_helium_train_dblp-scholar_320.log`, state
+    `data/gepa_logs/dblp-scholar/e74d828cbb2c/gepa_state.bin`, program
     `data/trained_prompts/dblp-scholar_gepa.json`.

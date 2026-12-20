@@ -240,6 +240,7 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
 - [x] Configure teacher model to `gemini/gemini-4-argon` with `models.teacher_reasoning_effort: "medium"` in `config.yml` and `src/serf/dspy/lm.py`
 - [x] Complete GEPA training with improved blocking model and record validation & holdout metrics in `experiments/gepa-tuning-results.md`
 - [x] Configure `gemini/gemini-4-neon` teacher with `models.teacher_reasoning_effort: "large"` (`reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
+- [x] Update teacher model to `gemini/gemini-helium` (`models.teacher_reasoning_effort: "large"`, `reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
 - [x] Final verification: linters, typecheck, tests, commit, push, update PR
 
 ## Executor's Feedback or Assistance Requests
@@ -291,6 +292,14 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
     - `walmart-amazon`: validation F1 `0.8576 -> 0.9495` (`+0.0919`, Pareto front `0.9654`), disjoint holdout F1 `0.8528 -> 0.9686` (`+0.1158`).
     - `dblp-scholar`: validation F1 `0.5784 -> 0.9585` (`+0.3801`, Pareto front `0.9675`), disjoint holdout F1 `0.6671 -> 0.9661` (`+0.2990`).
     - 5-dataset mean F1: validation `0.8314 -> 0.9429` (`+0.1115`), disjoint holdout `0.8452 -> 0.9474` (`+0.1022`), surpassing the Argon teacher run on 4 of 5 datasets (`dblp-acm`, `abt-buy`, `walmart-amazon`, and `dblp-scholar`).
+  - Completed new 5-dataset GEPA training run with `gemini/gemini-helium` as teacher configured at `models.teacher_reasoning_effort: "large"` (`reasoning_effort="high"`, `max_tokens: 65536`, `models.teacher_request_timeout_seconds: 360`) on branch `cursor/gepa-helium-training-66f9`:
+    - `dblp-acm` (`--max-metric-calls 155`): validation F1 `0.9847 -> 0.9887` (`+0.0040`, Pareto front `0.9898`), disjoint holdout F1 `0.9879 -> 0.9908` (`+0.0029`, surpassing Neon `0.9891` and Argon `0.9849`).
+    - `abt-buy` (`--max-metric-calls 155`): validation F1 `0.9077 -> 0.9771` (`+0.0694`, Pareto front `0.9885`, surpassing Neon `0.9688` and Argon `0.9761`), disjoint holdout F1 `0.9225 -> 0.9527` (`+0.0302`).
+    - `amazon-google` (`--max-metric-calls 320`): validation F1 `0.8300 -> 0.8555` (`+0.0255`, Pareto front `0.8828`, surpassing Neon `0.8430`), disjoint holdout F1 `0.8028 -> 0.8527` (`+0.0498`).
+    - `walmart-amazon` (`--max-metric-calls 480`): validation F1 `0.8811 -> 0.9227` (`+0.0416`, Pareto front `0.9374`), disjoint holdout F1 `0.8784 -> 0.9199` (`+0.0415`) while preserving valid block partition semantics.
+    - `dblp-scholar` (`--max-metric-calls 320`): validation F1 `0.5758 -> 0.9616` (`+0.3858`, Pareto front `0.9687`, surpassing Neon `0.9585`), disjoint holdout F1 `0.6825 -> 0.9565` (`+0.2740`).
+    - 5-dataset mean F1: validation `0.8359 -> 0.9411` (`+0.1053`, Pareto front mean `0.9534`), disjoint holdout `0.8548 -> 0.9345` (`+0.0797`).
+  - Pinned `"dspy-ai>=3.0.3,<3.5.0"` and `"dspy>=3.0.3,<3.5.0"` in `pyproject.toml` because `dspy 3.5.0` replaced `litellm` with `lm15`, which rejects the Vertex MaaS double-publisher model path `openai/openai/gpt-oss-120b-maas` with `Unsupported provider 'openai/openai'`.
 
 - **Research & Architecture Documentation Port from PR #19**:
 

@@ -10,7 +10,7 @@ models:
   # not finish. LiteLLM retries a timeout, so a bounded wait costs a retry
   # where an unbounded one costs the run.
   request_timeout_seconds: 60
-  teacher_request_timeout_seconds: 360
+  teacher_request_timeout_seconds: 480
 
   # The blocking embedding. It won `serf blocking-sweep` over the five Leipzig
   # benchmarks against every candidate that fits 3B parameters and 1024

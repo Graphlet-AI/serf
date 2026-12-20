@@ -459,6 +459,7 @@ def run_log_dir(
     blocking_strategy: str | None = None,
     student_model: str | None = None,
     teacher_model: str | None = None,
+    teacher_reasoning_effort: str | None = None,
 ) -> str:
     """Return a GEPA state directory unique to this dataset, prompt and splits.
 
@@ -474,11 +475,11 @@ def run_log_dir(
     useful half: an interrupted run of the same prompt resumes, and a changed
     prompt starts clean.
 
-    The split sizes, blocking configuration, student model, and teacher model
-    are in the fingerprint too, because resumable state holds candidate programs
-    *and* their per-example validation scores. Resuming onto a different valset,
-    different blocks, or a different student/teacher model would carry scores or
-    candidates from a different setup.
+    The split sizes, blocking configuration, student model, teacher model, and
+    teacher reasoning effort are in the fingerprint too, because resumable state
+    holds candidate programs *and* their per-example validation scores. Resuming
+    onto a different valset, different blocks, or a different student/teacher
+    model would carry scores or candidates from a different setup.
 
     Parameters
     ----------
@@ -499,6 +500,9 @@ def run_log_dir(
         Student LM identifier. Defaults to config ``models.student``.
     teacher_model : str | None
         Teacher LM identifier. Defaults to config ``models.teacher``.
+    teacher_reasoning_effort : str | None
+        Teacher reasoning effort. Defaults to config
+        ``models.teacher_reasoning_effort``.
 
     Returns
     -------
@@ -512,13 +516,15 @@ def run_log_dir(
     b_strat = blocking_strategy or str(config.get("er.blocking.strategy", "name"))
     s_model = student_model or str(config.get("models.student"))
     t_model = teacher_model or str(config.get("models.teacher"))
+    t_effort = teacher_reasoning_effort or str(config.get("models.teacher_reasoning_effort", ""))
     identity = (
         f"{instructions}\n"
         f"{sizes.train_records}/{sizes.val_records}/{sizes.holdout_records}\n"
         f"{b_model}\n"
         f"{b_strat}\n"
         f"{s_model}\n"
-        f"{t_model}"
+        f"{t_model}\n"
+        f"{t_effort}"
     )
     fingerprint = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
     return str(Path(root) / dataset / fingerprint)

@@ -26,9 +26,9 @@ def test_config_student_is_gpt_oss_120b() -> None:
 
 
 def test_config_teacher_is_gemini_35_flash_lite() -> None:
-    """Teacher/reflection LM is Gemini Helium with large reasoning effort."""
+    """Teacher/reflection LM is Gemini Helium with maximum (xhigh) reasoning effort."""
     assert config.get("models.teacher") == "gemini/gemini-helium"
-    assert config.get("models.teacher_reasoning_effort") == "large"
+    assert config.get("models.teacher_reasoning_effort") == "xhigh"
     assert config.get("models.analyze_llm") == config.get("models.teacher")
 
 
@@ -142,7 +142,7 @@ def test_create_lm_student_uses_vertex(
 
 @patch("serf.dspy.lm.dspy.LM")
 def test_create_lm_teacher_uses_gemini(mock_lm: MagicMock, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Teacher LM uses Gemini Helium (large/high reasoning effort) with GEMINI_API_KEY."""
+    """Teacher LM uses Gemini Helium (maximum/xhigh reasoning effort) with GEMINI_API_KEY."""
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
     create_lm(role="teacher", temperature=1.0)
 
@@ -151,7 +151,7 @@ def test_create_lm_teacher_uses_gemini(mock_lm: MagicMock, monkeypatch: pytest.M
     assert model == "gemini/gemini-helium"
     assert kwargs["api_key"] == "gemini-key"
     assert kwargs["temperature"] == 1.0
-    assert kwargs["reasoning_effort"] == "high"
+    assert kwargs["reasoning_effort"] == "xhigh"
     assert "api_base" not in kwargs
 
 
@@ -432,9 +432,38 @@ def test_every_lm_carries_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_teacher_is_gemini_38_flash() -> None:
-    """Teacher LM is Gemini Helium with large reasoning effort."""
+    """Teacher LM is Gemini Helium with maximum (xhigh) reasoning effort."""
     assert config.get("models.teacher") == "gemini/gemini-helium"
-    assert config.get("models.teacher_reasoning_effort") == "large"
+    assert config.get("models.teacher_reasoning_effort") == "xhigh"
+
+
+def test_gemini_helium_supports_xhigh_thinking_level_in_litellm() -> None:
+    """LiteLLM maps xhigh reasoning effort on gemini-helium to thinkingLevel=xhigh."""
+    import litellm
+
+    mapped = litellm.GoogleAIStudioGeminiConfig().map_openai_params(
+        non_default_params={"reasoning_effort": "xhigh"},
+        optional_params={},
+        model="gemini-helium",
+        drop_params=False,
+    )
+    assert mapped["thinkingConfig"]["thinkingLevel"] == "xhigh"
+    assert mapped["thinkingConfig"]["includeThoughts"] is True
+
+
+@patch("serf.dspy.lm.dspy.LM")
+def test_gemini_lm_maps_max_aliases_to_xhigh(
+    mock_lm: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """max/maximum/xlarge aliases normalize to LiteLLM's xhigh thinking level."""
+    from serf.dspy.lm import _create_gemini_lm
+
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    for alias in ("max", "maximum", "xlarge", "xhigh"):
+        _create_gemini_lm(
+            "gemini/gemini-helium", temperature=0.0, max_tokens=1024, reasoning_effort=alias
+        )
+        assert mock_lm.call_args.kwargs["reasoning_effort"] == "xhigh"
 
 
 def test_the_teacher_has_room_for_its_reasoning_tokens() -> None:

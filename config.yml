@@ -28,13 +28,13 @@ models:
   # sides get the same prefix. Leave empty for models trained without one.
   embedding_prompt: "Represent this sentence for searching relevant passages: "
   student: "openai/gpt-oss-120b-maas"
-  # Gemini Helium (configured size large) is the teacher/reflection model.
-  # Thinking models spend reasoning tokens before emitting instruction rewrites,
-  # and return empty content when max_tokens is too small. models.max_tokens
-  # below is 65536, so there is room, and teacher_reasoning_effort sets the
-  # thinking budget to "large" (normalized to LiteLLM's "high" reasoning effort).
+  # Gemini Helium (configured at maximum/xhigh reasoning effort) is the
+  # teacher/reflection model. Thinking models spend reasoning tokens before
+  # emitting instruction rewrites, and return empty content when max_tokens is
+  # too small. models.max_tokens below is 65536, so there is room, and
+  # teacher_reasoning_effort sets the thinking level to "xhigh" (maximum).
   teacher: "gemini/gemini-helium"
-  teacher_reasoning_effort: "large"
+  teacher_reasoning_effort: "xhigh"
   llm: "${models.student}"
   analyze_llm: "${models.teacher}"
   temperature: 0.0

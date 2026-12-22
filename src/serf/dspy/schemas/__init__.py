@@ -25,6 +25,16 @@ from serf.dspy.schemas.dblp_scholar import (
     DblpScholarPublication,
     GoogleScholarPublication,
 )
+from serf.dspy.schemas.opensanctions_pairs import (
+    OpenSanctionsLeftRecord,
+    OpenSanctionsPairsCandidate,
+    OpenSanctionsRightRecord,
+)
+from serf.dspy.schemas.usorg_bench import (
+    UsorgBenchCandidate,
+    UsorgLeftRecord,
+    UsorgRightRecord,
+)
 from serf.dspy.schemas.walmart_amazon import (
     AmazonElectronicsProduct,
     WalmartAmazonCandidate,
@@ -47,6 +57,12 @@ __all__ = [
     "EntitySide",
     "GoogleScholarPublication",
     "GoogleSoftwareProduct",
+    "OpenSanctionsLeftRecord",
+    "OpenSanctionsPairsCandidate",
+    "OpenSanctionsRightRecord",
+    "UsorgBenchCandidate",
+    "UsorgLeftRecord",
+    "UsorgRightRecord",
     "WalmartAmazonCandidate",
     "WalmartProduct",
     "entity_side",

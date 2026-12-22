@@ -28,6 +28,11 @@ from serf.dspy.schemas.dblp_scholar import (
     DblpScholarPublication,
     GoogleScholarPublication,
 )
+from serf.dspy.schemas.opensanctions_pairs import (
+    OpenSanctionsLeftRecord,
+    OpenSanctionsRightRecord,
+)
+from serf.dspy.schemas.usorg_bench import UsorgLeftRecord, UsorgRightRecord
 from serf.dspy.schemas.walmart_amazon import (
     AmazonElectronicsProduct,
     WalmartProduct,
@@ -443,6 +448,143 @@ class WalmartAmazonBlockMatch(dspy.Signature):
     )
 
 
+class OpenSanctionsPairsBlockMatch(dspy.Signature):
+    __doc__ = f"""Find the OpenSanctions entity duplicates inside one block.
+
+    You are matching left and right records from the OpenSanctions Pairs
+    benchmark (Smith et al., NeurIPS 2026 Evaluations and Datasets Track,
+    arXiv:2603.11051), spanning 293 international sanctions lists, politically
+    exposed person (PEP) registries, law-enforcement watchlists, and corporate
+    registries. Each record represents a person, company, organization, public
+    office position, vessel, security, or crypto wallet.
+
+    {_ONE_ATTRIBUTE_RULE}
+
+    How to decide:
+    - Cross-match `name` against `aliases` across both scripts and languages.
+      Primary names are identical on 70.3% of gold pairs, but the bottom decile
+      of true matches has zero token overlap in `name` because one side prints
+      Cyrillic, Arabic, or CJK or translates the legal form ("Crypto Explorer
+      OOO" against "OBSHCHESTVO S OGRANICHENNOY OTVETSTVENNOSTYU KRIPTO
+      EKSPLORER") while the matching transliteration sits in `aliases`.
+    - When both sides carry `birth_date`, require the dates or birth/incorporation
+      years to be compatible. Exact string agreement is 86.6% on gold pairs
+      against 0.27% on near misses, and year-prefix matches ("1969" against
+      "1969-06-16") account for legitimate granularity differences. Two
+      explicitly different dates or birth years on records of the same schema
+      type are strong evidence against a match. `birth_date` is missing on at
+      least one side for 45.8% of gold pairs, so a blank date is neutral.
+    - Compare `identifiers` by identifier type, not by whole-string equality.
+      When both sides carry an identifier (34.4% of gold pairs), exact string
+      agreement is 64.0% against 0.08% on near misses, and a shared passport,
+      INN, OGRN, LEI, IMO, ISIN, or Wikidata QID is near-decisive confirmation.
+      Two different sources often record different identifier systems (for
+      example a Russian INN on one side and an OGRN or Wikidata QID on the
+      other), which is not a contradiction; only two conflicting codes of the
+      same identifier system (such as ISIN `CY0106991314` against
+      `CY0147001313`) rule a pair out.
+    - Use `countries` as a high-coverage compatibility check. It is present on
+      both sides for 88.6% of gold pairs and agrees on 95.6% of them against
+      47.2% of near misses. For `Position` records with identical titles
+      ("Minister of Foreign Relations" in `sv` versus `co`), a country mismatch
+      is the sole signal that separates two distinct offices.
+    - Respect the `schema_type` crosswalk: `Company`, `Organization`, and
+      `LegalEntity` cross-match freely in the gold mapping, and `LegalEntity`
+      can pair with `Person`, whereas `Person` never matches `Company`,
+      `Organization`, `Vessel`, or `Security`.
+    - Each gold match in this entity-disjoint split is strictly one to one.
+
+    Fields of every left_records item:
+{field_guide(OpenSanctionsLeftRecord)}
+
+    Fields of every right_records item:
+{field_guide(OpenSanctionsRightRecord)}
+    {_BLOCK_RULES}
+    """
+
+    left_records: list[OpenSanctionsLeftRecord] = dspy.InputField(
+        desc="Left-side OpenSanctions watchlist, PEP, or registry records in this block"
+    )
+    right_records: list[OpenSanctionsRightRecord] = dspy.InputField(
+        desc="Right-side OpenSanctions watchlist, PEP, or registry records in this block"
+    )
+    resolved: list[ResolvedEntity] = dspy.OutputField(
+        desc="Partition of the block: one group per entity, every record_id in exactly one"
+    )
+
+
+class UsorgBenchBlockMatch(dspy.Signature):
+    __doc__ = f"""Find the USORG-Bench organization duplicates inside one block.
+
+    You are matching US organization records across 15 federal and state
+    registries (USAspending FPDS contracts, recipient profiles, and DoD
+    subawards; SEC EDGAR; CMS hospital and cost reports; FCC ULS and LMS; USAC
+    E-Rate; and the Colorado, Connecticut, New York, and Oregon business
+    registries) whose ground-truth labels come from shared government
+    identifiers (SAM.gov UEI, SEC CIK, CMS CCN, FCC FRN, USAC BEN/SPIN, or
+    state filing number).
+
+    {_ONE_ATTRIBUTE_RULE}
+
+    How to decide:
+    - Do not rely on name similarity alone. Exact name equality holds on only
+      6.1% of gold pairs (median token Jaccard 0.50), because true matches
+      routinely pair a legal corporate name with a trade/DBA name, a renamed
+      entity, or an operating LLC with the hospital or facility it runs at the
+      same street address ("4755 SOUTH 48TH STREET OPERATIONS LLC" and "ORCHARD
+      PARK AND REHABILITATION CENTER", both at `4755 S 48TH ST, TACOMA, WA
+      98409`). Conversely, the benchmark's hard non-matches are distinct
+      organizations with identical or near-identical names in different states
+      or cities ("ARLINGTON HOUSING AUTHORITY" in `ARLINGTON, TX 76011` versus
+      `ARLINGTON, MA 02474`; "COUNTY OF DELTA" in `ESCANABA, MI` versus
+      `COOPER, TX`).
+    - Location agreement is the sharpest discriminator on this dataset. When
+      both sides carry the field, `state` agrees on 97.4% of gold pairs against
+      11.1% of near misses (comparable on 96.9% of gold pairs), `city` agrees
+      on 91.4% against 2.4% (comparable on 92.9%), `zip5` agrees on 87.3%
+      against 0.73% (comparable on 92.9%), and `address` agrees on 67.4%
+      against 0.26% (comparable on 90.2%).
+    - Require `state` to agree whenever both sides carry a state code and the
+      names are generic municipal, school, church, housing-authority, or common
+      corporate names. Two records with identical or nearly identical names in
+      different states with different street addresses are almost always
+      non-matches in this benchmark.
+    - When `address`, `city`, `state`, and `zip5` agree on the same specific
+      physical location (after normalizing street abbreviations such as `ST` vs
+      `STREET`, `AVE` vs `AVENUE`, `RD` vs `ROAD`, and suite/building suffixes),
+      treat that co-location as strong positive evidence that links rebranded
+      companies, DBAs, and operating-company/facility pairs even when the names
+      share no tokens.
+    - Treat the literal address strings `No information provided` and `NONE` as
+      missing values, never as a shared street address.
+    - Normalize corporate suffixes (`INC`, `INCORPORATED`, `LLC`, `L.L.C.`,
+      `CORP`, `CORPORATION`, `CO`, `COMPANY`, `LTD`, `LP`) and inverted leading
+      articles (`BOEING COMPANY, THE` vs `THE BOEING COMPANY`). Wait before
+      treating a legal-form difference (`INC` vs `LLC`) as a conflict: when the
+      two records are in different states or at unrelated addresses it marks a
+      separate entity, whereas at the same address it often reflects a
+      reincorporation or registry variation under the same UEI or CCN.
+    - Each gold match in this entity-disjoint split is strictly one to one.
+
+    Fields of every left_records item:
+{field_guide(UsorgLeftRecord)}
+
+    Fields of every right_records item:
+{field_guide(UsorgRightRecord)}
+    {_BLOCK_RULES}
+    """
+
+    left_records: list[UsorgLeftRecord] = dspy.InputField(
+        desc="Left-side US organization records from federal and state registries in this block"
+    )
+    right_records: list[UsorgRightRecord] = dspy.InputField(
+        desc="Right-side US organization records from federal and state registries in this block"
+    )
+    resolved: list[ResolvedEntity] = dspy.OutputField(
+        desc="Partition of the block: one group per organization, every record_id in exactly one"
+    )
+
+
 @dataclass(frozen=True)
 class DatasetSignatureSpec:
     """Per-dataset typed matching contract.
@@ -514,6 +656,22 @@ DATASET_SIGNATURES: dict[str, DatasetSignatureSpec] = {
         right_type=AmazonElectronicsProduct,
         left_field="walmart_records",
         right_field="amazon_records",
+    ),
+    "opensanctions-pairs": DatasetSignatureSpec(
+        dataset="opensanctions-pairs",
+        signature=OpenSanctionsPairsBlockMatch,
+        left_type=OpenSanctionsLeftRecord,
+        right_type=OpenSanctionsRightRecord,
+        left_field="left_records",
+        right_field="right_records",
+    ),
+    "usorg-bench": DatasetSignatureSpec(
+        dataset="usorg-bench",
+        signature=UsorgBenchBlockMatch,
+        left_type=UsorgLeftRecord,
+        right_type=UsorgRightRecord,
+        left_field="left_records",
+        right_field="right_records",
     ),
 }
 

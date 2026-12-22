@@ -242,6 +242,7 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
 - [x] Configure `gemini/gemini-4-neon` teacher with `models.teacher_reasoning_effort: "large"` (`reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
 - [x] Update teacher model to `gemini/gemini-helium` (`models.teacher_reasoning_effort: "large"`, `reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
 - [x] Upgrade `gemini/gemini-helium` teacher to maximum (`xhigh`, `thinkingLevel="xhigh"`) reasoning effort and rerun 5-dataset GEPA training + disjoint holdout evaluation
+- [x] Add Dataset 1 (`opensanctions-pairs`) and Dataset 2 (`usorg-bench`) to `config.yml`, `src/serf/eval/benchmarks.py`, `src/serf/dspy/schemas/`, `src/serf/dspy/dataset_signatures.py`, and test suite
 - [x] Final verification: linters, typecheck, tests, commit, push, update PR
 
 ## Executor's Feedback or Assistance Requests
@@ -308,6 +309,12 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
     - `dblp-scholar` (`--max-metric-calls 320`): validation F1 `0.5667 -> 0.6512` (`+0.0845`, Pareto front `0.6723`), disjoint holdout F1 `0.6836 -> 0.7379` (`+0.0543`).
     - 5-dataset mean F1 (`xhigh`, strict block-partition outputs): validation `0.8346 -> 0.8731` (`+0.0385`, Pareto front mean `0.8909`), disjoint holdout `0.8517 -> 0.8850` (`+0.0332`).
   - Pinned `"dspy-ai>=3.0.3,<3.4.0"` and `"dspy>=3.0.3,<3.4.0"` in `pyproject.toml` because `dspy>=3.4.0` introduced `lm15`, which clamps Gemini `xhigh` reasoning effort to `high` and rejects the Vertex MaaS double-publisher model path `openai/openai/gpt-oss-120b-maas` in `dspy 3.5.0`.
+  - Added Dataset 1 (`opensanctions-pairs`, Smith et al., NeurIPS 2026 Evaluations and Datasets Track, `arXiv:2603.11051`, 3,000 entity-disjoint analyst-judged pairs = 6,000 records, 1,956 gold pairs) and Dataset 2 (`usorg-bench`, `tensorust/usorg-bench@v1.0.1`, 4,760 entity-disjoint pairs = 9,520 records, 2,025 gold pairs):
+    - Configured split budgets in `config.yml` (`opensanctions-pairs`: `3600 / 1200 / 1200` yielding `111 / 40 / 38` usable examples; `usorg-bench`: `6000 / 1200 / 1200` yielding `184 / 40 / 38` usable examples).
+    - Added downloaders and DeepMatcher-format `data.zip` builders (`_build_opensanctions_zip`, `_build_usorg_bench_zip`) and string-typed CSV loading (`_STRING_COLUMNS` for `zip5`, `identifiers`, and `birth_date`) in `src/serf/eval/benchmarks.py`.
+    - Added typed record schemas in `src/serf/dspy/schemas/opensanctions_pairs.py` (`OpenSanctionsLeftRecord`, `OpenSanctionsRightRecord`, `OpenSanctionsPairsCandidate`) and `src/serf/dspy/schemas/usorg_bench.py` (`UsorgLeftRecord`, `UsorgRightRecord`, `UsorgBenchCandidate`).
+    - Profiled both datasets via Spark SQL (`serf profile-benchmark`) and added `OpenSanctionsPairsBlockMatch` and `UsorgBenchBlockMatch` to `src/serf/dspy/dataset_signatures.py`.
+    - Updated `tests/test_benchmarks.py`, `tests/test_dataset_schemas.py`, `tests/test_dataset_signatures.py`, `tests/test_splits.py`, and `tests/test_fine_tune.py` (791 passed).
 
 - **Research & Architecture Documentation Port from PR #19**:
 

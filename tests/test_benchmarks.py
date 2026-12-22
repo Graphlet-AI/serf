@@ -29,6 +29,8 @@ def test_available_datasets_returns_expected_names() -> None:
         "abt-buy",
         "walmart-amazon",
         "amazon-google",
+        "opensanctions-pairs",
+        "usorg-bench",
     }
 
 
@@ -292,4 +294,114 @@ def test_download_amazon_google_uses_deepmatcher_registry() -> None:
     """amazon-google is registered as DeepMatcher (no Leipzig mapping_name)."""
     assert "mapping_name" not in DATASET_REGISTRY["amazon-google"]
     assert "mapping_name" not in DATASET_REGISTRY["walmart-amazon"]
+    assert "mapping_name" not in DATASET_REGISTRY["opensanctions-pairs"]
+    assert "mapping_name" not in DATASET_REGISTRY["usorg-bench"]
     assert "mapping_name" in DATASET_REGISTRY["dblp-acm"]
+
+
+def test_download_opensanctions_pairs_builds_entity_disjoint_zip() -> None:
+    """opensanctions-pairs converts gzipped FollowTheMoney JSONL pairs into data.zip."""
+    import gzip
+    import json
+
+    raw_lines = [
+        {
+            "left": {
+                "id": "os-left-1",
+                "caption": "Lomfen Teltelis",
+                "schema": "Person",
+                "properties": {
+                    "name": ["Lomfen Teltelis"],
+                    "birthDate": ["1974-08-16"],
+                    "nationality": ["xb"],
+                    "topics": ["sanction"],
+                },
+            },
+            "right": {
+                "id": "os-right-1",
+                "caption": "Ломфен Телтелис",
+                "schema": "Person",
+                "properties": {
+                    "name": ["Ломфен Телтелис"],
+                    "alias": ["LOMFEN TELTELIS"],
+                    "birthDate": ["1974-08-16"],
+                    "nationality": ["xb"],
+                },
+            },
+            "judgement": "positive",
+        },
+        {
+            "left": {
+                "id": "os-left-2",
+                "caption": "Nearchi Investment PLC",
+                "schema": "Security",
+                "properties": {
+                    "name": ["Nearchi Investment PLC"],
+                    "country": ["cy"],
+                    "isin": ["CY0106991314"],
+                },
+            },
+            "right": {
+                "id": "os-right-2",
+                "caption": "Nearchi Investment PLC",
+                "schema": "Security",
+                "properties": {
+                    "name": ["Nearchi Investment PLC"],
+                    "country": ["cy"],
+                    "isin": ["CY0147001313"],
+                },
+            },
+            "judgement": "negative",
+        },
+    ]
+    gz_bytes = gzip.compress(
+        "\n".join(json.dumps(item, ensure_ascii=False) for item in raw_lines).encode("utf-8")
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch.object(urllib.request, "urlopen", return_value=_FakeUrlResponse(gz_bytes)):
+            ds = BenchmarkDataset.download("opensanctions-pairs", tmpdir)
+        assert len(ds.table_a) == 2
+        assert len(ds.table_b) == 2
+        assert len(ds.ground_truth) == 1
+        assert list(ds.table_a.columns) == [
+            "id",
+            "name",
+            "aliases",
+            "schema_type",
+            "birth_date",
+            "countries",
+            "addresses",
+            "identifiers",
+            "description",
+        ]
+
+
+def test_download_usorg_bench_enforces_leaderboard_columns_and_preserves_zip5() -> None:
+    """usorg-bench strips non-allowed columns and preserves leading-zero 5-digit ZIPs."""
+    pairs_csv = (
+        b"pair_id,left_id,right_id,label,id_type,label_confidence,difficulty,"
+        b"categories,name_sim,split\n"
+        b"p1,r1,r2,1,uei,high,hard,rebrand,40.0,train\n"
+        b"p2,r3,r4,0,state_filing,high,hard,state_differs,100.0,test\n"
+    )
+    records_csv = (
+        b"record_id,source,name,name_kind,address,city,state,zip5,id_type,entity_id\n"
+        b"r1,state_registry_ct,REAL Solutions CO LLC,legal,49 Catherine Street,"
+        b"Stratford,CT,06615,state_filing,e1\n"
+        b"r2,usaspending_recipients,REAL SOLUTIONS COMPANY LLC,legal,49 CATHERINE ST,"
+        b"STRATFORD,CT,06615,uei,e1\n"
+        b"r3,usaspending_recipients,ARLINGTON HOUSING AUTHORITY,legal,501 W SANFORD ST,"
+        b"ARLINGTON,TX,76011,uei,e2\n"
+        b"r4,usaspending_recipients,ARLINGTON HOUSING AUTHORITY,legal,4 WINSLOW ST STE 1,"
+        b"ARLINGTON,MA,02474,uei,e3\n"
+    )
+    responses = [_FakeUrlResponse(pairs_csv), _FakeUrlResponse(records_csv)]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch.object(urllib.request, "urlopen", side_effect=responses):
+            ds = BenchmarkDataset.download("usorg-bench", tmpdir)
+        assert len(ds.table_a) == 2
+        assert len(ds.table_b) == 2
+        assert ds.ground_truth == {(0, RIGHT_ID_OFFSET)}
+        assert list(ds.table_a.columns) == ["id", "name", "address", "city", "state", "zip5"]
+        assert str(ds.table_a.iloc[0]["zip5"]) == "06615"
+        assert str(ds.table_b.iloc[1]["zip5"]) == "02474"

@@ -420,3 +420,18 @@ benchmarks:
       train_records: 6000
       val_records: 2100
       holdout_records: 2100
+    opensanctions-pairs:
+      url: "https://data.opensanctions.org/contrib/training/pairs-20251209.json.gz"
+      domain: sanctions-osint
+      difficulty: hard
+      train_records: 3600
+      val_records: 1200
+      holdout_records: 1200
+    usorg-bench:
+      url: "https://huggingface.co/datasets/tensorust/usorg-bench/resolve/v1.0.1/fixture/pairs.csv"
+      records_url: "https://huggingface.co/datasets/tensorust/usorg-bench/resolve/v1.0.1/fixture/records.csv"
+      domain: organizations
+      difficulty: hard
+      train_records: 6000
+      val_records: 1200
+      holdout_records: 1200

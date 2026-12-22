@@ -1,10 +1,15 @@
 """Benchmark datasets for entity resolution evaluation."""
 
+import gzip
 import io
+import json
+import random
 import urllib.request
 import uuid as uuid_module
 import zipfile
+from collections.abc import Hashable
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -69,10 +74,65 @@ DATASET_REGISTRY: dict[str, dict[str, str]] = {
         "domain": "products",
         "difficulty": "hard",
     },
+    "opensanctions-pairs": {
+        "url": "https://data.opensanctions.org/contrib/training/pairs-20251209.json.gz",
+        "table_a_name": "tableA.csv",
+        "table_b_name": "tableB.csv",
+        "domain": "sanctions-osint",
+        "difficulty": "hard",
+    },
+    "usorg-bench": {
+        "url": (
+            "https://huggingface.co/datasets/tensorust/usorg-bench/resolve/v1.0.1/fixture/pairs.csv"
+        ),
+        "records_url": (
+            "https://huggingface.co/datasets/tensorust/usorg-bench/"
+            "resolve/v1.0.1/fixture/records.csv"
+        ),
+        "table_a_name": "tableA.csv",
+        "table_b_name": "tableB.csv",
+        "domain": "organizations",
+        "difficulty": "hard",
+    },
 }
 
 # Candidate columns for entity name (first match wins)
 NAME_CANDIDATES = ("title", "name", "product_name", "product_title", "book_title")
+
+# Columns that must stay strings even when every cell looks numeric (e.g. 5-digit
+# ZIP codes with leading zeros, 4-digit birth years, or numeric registration IDs).
+_STRING_COLUMNS: dict[Hashable, Any] = {
+    "zip5": str,
+    "identifiers": str,
+    "birth_date": str,
+}
+
+# OpenSanctions FollowTheMoney link schemas that are 100% auto-merge propagations
+# rather than analyst-judged entity resolution decisions.
+_OPENSANCTIONS_AUTO_MERGE_SCHEMAS = frozenset(
+    {"Occupancy", "Succession", "Ownership", "Family", "Directorship", "UnknownLink"}
+)
+
+# Generic FollowTheMoney schema captions used when an entity lacks a primary name.
+_OPENSANCTIONS_GENERIC_CAPTIONS = frozenset(
+    {
+        "person",
+        "company",
+        "organization",
+        "legal entity",
+        "legalentity",
+        "position",
+        "vessel",
+        "security",
+        "cryptowallet",
+        "airplane",
+        "publicbody",
+        "public body",
+    }
+)
+
+_OPENSANCTIONS_SAMPLE_PAIRS = 3000
+_OPENSANCTIONS_SEED = 42
 
 # Offset for right table IDs to avoid collisions with left table
 RIGHT_ID_OFFSET = 100000
@@ -97,11 +157,11 @@ def _load_csv(path: Path) -> pd.DataFrame:
     """
     for encoding in ("utf-8", "latin-1"):
         try:
-            df: pd.DataFrame = pd.read_csv(path, encoding=encoding)
+            df: pd.DataFrame = pd.read_csv(path, encoding=encoding, dtype=_STRING_COLUMNS)
             return df
         except UnicodeDecodeError:
             continue
-    df = pd.read_csv(path, encoding="latin-1")
+    df = pd.read_csv(path, encoding="latin-1", dtype=_STRING_COLUMNS)
     return df
 
 
@@ -125,12 +185,12 @@ def _load_csv_from_zip(zf: zipfile.ZipFile, name: str) -> pd.DataFrame:
     for encoding in ("utf-8", "latin-1"):
         try:
             text = raw.decode(encoding)
-            df: pd.DataFrame = pd.read_csv(io.StringIO(text))
+            df: pd.DataFrame = pd.read_csv(io.StringIO(text), dtype=_STRING_COLUMNS)
             return df
         except (UnicodeDecodeError, pd.errors.ParserError):
             continue
     text = raw.decode("latin-1", errors="replace")
-    df = pd.read_csv(io.StringIO(text))
+    df = pd.read_csv(io.StringIO(text), dtype=_STRING_COLUMNS)
     return df
 
 
@@ -227,6 +287,413 @@ def _build_ground_truth_deepmatcher(
             if a_key in a_id_to_int and b_key in b_id_to_int:
                 pairs.add((a_id_to_int[a_key], b_id_to_int[b_key] + RIGHT_ID_OFFSET))
     return pairs
+
+
+def _download_bytes(url: str) -> bytes:
+    """Download raw bytes from an HTTP(S) URL.
+
+    Parameters
+    ----------
+    url : str
+        Source URL
+
+    Returns
+    -------
+    bytes
+        Downloaded response body
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=120) as response:
+        data: bytes = response.read()
+        return data
+
+
+def _dedupe_strings(
+    items: list[Any],
+    *,
+    limit: int | None = None,
+    exclude: str | None = None,
+) -> list[str]:
+    """Deduplicate non-empty strings while preserving order.
+
+    Parameters
+    ----------
+    items : list[Any]
+        Candidate values
+    limit : int | None
+        Maximum values to keep
+    exclude : str | None
+        Optional value to skip
+
+    Returns
+    -------
+    list[str]
+        Distinct stripped strings
+    """
+    seen: set[str] = set()
+    if exclude:
+        seen.add(exclude.strip())
+    result: list[str] = []
+    for raw in items:
+        value = str(raw).strip()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+        if limit is not None and len(result) >= limit:
+            break
+    return result
+
+
+def _flatten_opensanctions_entity(entity: dict[str, Any]) -> dict[str, str]:
+    """Flatten a FollowTheMoney entity dict into a tabular benchmark row.
+
+    Parameters
+    ----------
+    entity : dict[str, Any]
+        OpenSanctions FollowTheMoney entity object
+
+    Returns
+    -------
+    dict[str, str]
+        Flat column values for ``tableA.csv`` or ``tableB.csv``
+    """
+    props = entity.get("properties") or {}
+    names = props.get("name") or []
+    aliases_raw = (
+        list(names)
+        + (props.get("alias") or [])
+        + (props.get("weakAlias") or [])
+        + (props.get("previousName") or [])
+    )
+    caption = str(entity.get("caption") or "").strip()
+    primary = ""
+    if caption and caption.lower() not in _OPENSANCTIONS_GENERIC_CAPTIONS:
+        primary = caption
+    else:
+        for candidate in aliases_raw:
+            text = str(candidate).strip()
+            if text and text.lower() not in _OPENSANCTIONS_GENERIC_CAPTIONS:
+                primary = text
+                break
+        if not primary:
+            primary = caption or str(entity.get("id") or "")
+
+    aliases = "; ".join(_dedupe_strings(aliases_raw, limit=8, exclude=primary))
+    dates = _dedupe_strings(
+        (props.get("birthDate") or [])
+        + (props.get("incorporationDate") or [])
+        + (props.get("buildDate") or []),
+        limit=4,
+    )
+    countries = _dedupe_strings(
+        (props.get("country") or [])
+        + (props.get("nationality") or [])
+        + (props.get("citizenship") or [])
+        + (props.get("jurisdiction") or [])
+        + (props.get("birthCountry") or [])
+        + (props.get("flag") or []),
+        limit=6,
+    )
+    addresses = _dedupe_strings(
+        (props.get("address") or []) + (props.get("birthPlace") or []),
+        limit=3,
+    )
+    id_keys = (
+        "idNumber",
+        "passportNumber",
+        "registrationNumber",
+        "taxNumber",
+        "innCode",
+        "ogrnCode",
+        "kppCode",
+        "leiCode",
+        "imoNumber",
+        "mmsi",
+        "isin",
+        "swiftBic",
+        "dunsCode",
+        "bikCode",
+        "ricCode",
+        "npiCode",
+        "permId",
+        "wikidataId",
+    )
+    id_values: list[Any] = []
+    for key in id_keys:
+        id_values.extend(props.get(key) or [])
+    identifiers = "; ".join(_dedupe_strings(id_values, limit=6))
+
+    desc_values = (
+        _dedupe_strings(props.get("gender") or [], limit=1)
+        + _dedupe_strings(props.get("legalForm") or [], limit=1)
+        + _dedupe_strings(props.get("position") or [], limit=2)
+        + _dedupe_strings(props.get("topics") or [], limit=3)
+        + _dedupe_strings(props.get("notes") or [], limit=1)
+    )
+    description = "; ".join(_dedupe_strings(desc_values, limit=6))[:240]
+
+    return {
+        "id": str(entity.get("id", "")),
+        "name": primary,
+        "aliases": aliases,
+        "schema_type": str(entity.get("schema", "")),
+        "birth_date": "; ".join(dates),
+        "countries": "; ".join(countries),
+        "addresses": "; ".join(addresses),
+        "identifiers": identifiers,
+        "description": description,
+    }
+
+
+def _build_opensanctions_zip(
+    raw_gz: bytes,
+    zip_path: Path,
+    *,
+    max_pairs: int = _OPENSANCTIONS_SAMPLE_PAIRS,
+    seed: int = _OPENSANCTIONS_SEED,
+) -> None:
+    """Build a DeepMatcher-format zip from the OpenSanctions Pairs JSONL.gz corpus.
+
+    Follows the ``entity_disjoint`` protocol from Smith et al. (NeurIPS 2026,
+    arXiv:2603.11051): auto-merge link schemas are excluded, connected
+    components over positive pairs define canonical entity clusters, and at most
+    one pair is drawn per cluster so ``tableA.csv`` and ``tableB.csv`` share no
+    entity and have no unlabelled cross-pair positive matches.
+
+    Parameters
+    ----------
+    raw_gz : bytes
+        Gzipped JSONL pair stream (or plain UTF-8 JSONL bytes)
+    zip_path : Path
+        Destination ``data.zip`` path
+    max_pairs : int
+        Target number of entity-disjoint pairs to sample
+    seed : int
+        RNG seed for deterministic selection
+    """
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        root = node
+        while parent[root] != root:
+            root = parent[root]
+        while parent[node] != root:
+            parent[node], node = root, parent[node]
+        return root
+
+    def union(left_id: str, right_id: str) -> None:
+        left_root, right_root = find(left_id), find(right_id)
+        if left_root != right_root:
+            parent[left_root] = right_root
+
+    def _iter_lines() -> Any:
+        if raw_gz[:2] == b"\x1f\x8b":
+            return gzip.open(io.BytesIO(raw_gz), "rt", encoding="utf-8")
+        return io.StringIO(raw_gz.decode("utf-8"))
+
+    aj_metas: list[tuple[int, str, str, int]] = []
+    with _iter_lines() as stream:
+        for idx, line in enumerate(stream):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            pair = json.loads(stripped)
+            left, right = pair["left"], pair["right"]
+            left_id, right_id = str(left["id"]), str(right["id"])
+            label = 1 if pair.get("judgement") == "positive" else 0
+            if label == 1:
+                union(left_id, right_id)
+            if (
+                left.get("schema") not in _OPENSANCTIONS_AUTO_MERGE_SCHEMAS
+                and right.get("schema") not in _OPENSANCTIONS_AUTO_MERGE_SCHEMAS
+            ):
+                aj_metas.append((idx, left_id, right_id, label))
+
+    rng = random.Random(seed)
+    aj_ratio = (sum(m[3] for m in aj_metas) / len(aj_metas)) if aj_metas else 0.5
+    shuffled = list(aj_metas)
+    rng.shuffle(shuffled)
+    used_clusters: set[str] = set()
+    pool: list[tuple[int, str, str, int]] = []
+    for meta in shuffled:
+        if meta[1] == meta[2]:
+            continue
+        cluster_l, cluster_r = find(meta[1]), find(meta[2])
+        if cluster_l in used_clusters or cluster_r in used_clusters:
+            continue
+        if cluster_l == cluster_r and meta[3] == 0:
+            continue
+        used_clusters.add(cluster_l)
+        used_clusters.add(cluster_r)
+        pool.append(meta)
+
+    positives = [m for m in pool if m[3] == 1]
+    negatives = [m for m in pool if m[3] == 0]
+    target = min(max_pairs, len(pool))
+    n_pos = min(len(positives), round(target * aj_ratio))
+    n_neg = min(len(negatives), target - n_pos)
+    if n_pos + n_neg < target:
+        n_pos = min(len(positives), target - n_neg)
+    selected = rng.sample(positives, n_pos) + rng.sample(negatives, n_neg)
+    order = {m[0]: i for i, m in enumerate(selected)}
+
+    picked: list[tuple[int, dict[str, Any]]] = []
+    with _iter_lines() as stream:
+        for idx, line in enumerate(stream):
+            if idx in order:
+                picked.append((order[idx], json.loads(line)))
+    picked.sort(key=lambda item: item[0])
+
+    rows_a: list[dict[str, str]] = []
+    rows_b: list[dict[str, str]] = []
+    labels: list[dict[str, str | int]] = []
+    for _, pair in picked:
+        row_a = _flatten_opensanctions_entity(pair["left"])
+        row_b = _flatten_opensanctions_entity(pair["right"])
+        rows_a.append(row_a)
+        rows_b.append(row_b)
+        labels.append(
+            {
+                "ltable_id": row_a["id"],
+                "rtable_id": row_b["id"],
+                "label": 1 if pair.get("judgement") == "positive" else 0,
+            }
+        )
+
+    total = len(labels)
+    train_end = round(total * 0.6)
+    valid_end = round(total * 0.8)
+    empty_labels = pd.DataFrame({"ltable_id": [], "rtable_id": [], "label": []})
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("tableA.csv", pd.DataFrame(rows_a).to_csv(index=False))
+        zf.writestr("tableB.csv", pd.DataFrame(rows_b).to_csv(index=False))
+        zf.writestr(
+            "train.csv",
+            (pd.DataFrame(labels[:train_end]) if labels[:train_end] else empty_labels).to_csv(
+                index=False
+            ),
+        )
+        zf.writestr(
+            "valid.csv",
+            (
+                pd.DataFrame(labels[train_end:valid_end])
+                if labels[train_end:valid_end]
+                else empty_labels
+            ).to_csv(index=False),
+        )
+        zf.writestr(
+            "test.csv",
+            (pd.DataFrame(labels[valid_end:]) if labels[valid_end:] else empty_labels).to_csv(
+                index=False
+            ),
+        )
+
+
+def _build_usorg_bench_zip(
+    pairs_csv_bytes: bytes,
+    records_csv_bytes: bytes,
+    zip_path: Path,
+) -> None:
+    """Build a DeepMatcher-format zip from USORG-Bench ``pairs.csv`` and ``records.csv``.
+
+    Enforces the USORG-Bench leaderboard rule (retaining only ``id``, ``name``,
+    ``address``, ``city``, ``state``, and ``zip5``) and keeps at most one pair
+    per canonical ``entity_id`` so ``tableA.csv`` and ``tableB.csv`` share no
+    record or organization identifier.
+
+    Parameters
+    ----------
+    pairs_csv_bytes : bytes
+        Raw UTF-8 CSV bytes for ``pairs.csv``
+    records_csv_bytes : bytes
+        Raw UTF-8 CSV bytes for ``records.csv``
+    zip_path : Path
+        Destination ``data.zip`` path
+    """
+    records_df = pd.read_csv(
+        io.StringIO(records_csv_bytes.decode("utf-8")),
+        dtype=str,
+        keep_default_na=False,
+    )
+    pairs_df = pd.read_csv(
+        io.StringIO(pairs_csv_bytes.decode("utf-8")),
+        dtype=str,
+        keep_default_na=False,
+    )
+    records_by_id: dict[str, dict[str, Any]] = {
+        str(row["record_id"]): dict(row) for _, row in records_df.iterrows()
+    }
+
+    used_entities: set[str] = set()
+    rows_a: list[dict[str, str]] = []
+    rows_b: list[dict[str, str]] = []
+    split_labels: dict[str, list[dict[str, str | int]]] = {
+        "train": [],
+        "dev": [],
+        "test": [],
+    }
+
+    for _, row in pairs_df.iterrows():
+        left_id = str(row["left_id"])
+        right_id = str(row["right_id"])
+        if left_id == right_id or left_id not in records_by_id or right_id not in records_by_id:
+            continue
+        left_rec = records_by_id[left_id]
+        right_rec = records_by_id[right_id]
+        left_ent = str(left_rec.get("entity_id") or left_id)
+        right_ent = str(right_rec.get("entity_id") or right_id)
+        if left_ent in used_entities or right_ent in used_entities:
+            continue
+        used_entities.add(left_ent)
+        used_entities.add(right_ent)
+
+        rows_a.append(
+            {
+                "id": left_id,
+                "name": str(left_rec.get("name", "")),
+                "address": str(left_rec.get("address", "")),
+                "city": str(left_rec.get("city", "")),
+                "state": str(left_rec.get("state", "")),
+                "zip5": str(left_rec.get("zip5", "")),
+            }
+        )
+        rows_b.append(
+            {
+                "id": right_id,
+                "name": str(right_rec.get("name", "")),
+                "address": str(right_rec.get("address", "")),
+                "city": str(right_rec.get("city", "")),
+                "state": str(right_rec.get("state", "")),
+                "zip5": str(right_rec.get("zip5", "")),
+            }
+        )
+        split_name = str(row.get("split", "train"))
+        if split_name not in split_labels:
+            split_name = "train"
+        split_labels[split_name].append(
+            {
+                "ltable_id": left_id,
+                "rtable_id": right_id,
+                "label": int(row["label"]),
+            }
+        )
+
+    empty_labels = pd.DataFrame({"ltable_id": [], "rtable_id": [], "label": []})
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("tableA.csv", pd.DataFrame(rows_a).to_csv(index=False))
+        zf.writestr("tableB.csv", pd.DataFrame(rows_b).to_csv(index=False))
+        for member_name, key in (
+            ("train.csv", "train"),
+            ("valid.csv", "dev"),
+            ("test.csv", "test"),
+        ):
+            items = split_labels[key]
+            zf.writestr(
+                member_name,
+                (pd.DataFrame(items) if items else empty_labels).to_csv(index=False),
+            )
 
 
 def _row_to_entity(
@@ -402,12 +869,16 @@ class BenchmarkDataset:
 
         if not zip_path.exists():
             logger.info("Downloading %s to %s", url, zip_path)
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with (
-                urllib.request.urlopen(req, timeout=60) as response,
-                open(zip_path, "wb") as f,
-            ):
-                f.write(response.read())
+            raw = _download_bytes(url)
+            if zipfile.is_zipfile(io.BytesIO(raw)):
+                zip_path.write_bytes(raw)
+            elif name == "opensanctions-pairs":
+                _build_opensanctions_zip(raw, zip_path)
+            elif name == "usorg-bench":
+                records_raw = _download_bytes(info["records_url"])
+                _build_usorg_bench_zip(raw, records_raw, zip_path)
+            else:
+                zip_path.write_bytes(raw)
         else:
             logger.info("Using cached %s", zip_path)
 
@@ -441,6 +912,7 @@ class BenchmarkDataset:
             if k
             not in (
                 "url",
+                "records_url",
                 "table_a_name",
                 "table_b_name",
                 "mapping_name",

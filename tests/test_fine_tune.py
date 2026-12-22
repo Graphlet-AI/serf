@@ -15,6 +15,7 @@ from serf.embedding.fine_tune import (
     pairs_to_dataset,
     run_fine_tune,
 )
+from serf.eval.benchmarks import DATASET_REGISTRY
 
 
 def _entity(
@@ -229,10 +230,10 @@ def test_run_fine_tune_all_datasets(
     )
     mock_sbert_cls.return_value = mock_model
 
-    # 5 datasets * 2 evaluations (raw + tuned)
+    # N datasets * 2 evaluations (raw + tuned)
     mock_eval_blocking.side_effect = [
-        MagicMock(blocking_recall=0.70 + i * 0.02, co_blocked=7, blocked_pairs=50)
-        for i in range(10)
+        MagicMock(blocking_recall=0.70 + i * 0.01, co_blocked=7, blocked_pairs=50)
+        for i in range(len(DATASET_REGISTRY) * 2)
     ]
 
     mock_trainer = MagicMock()
@@ -255,8 +256,10 @@ def test_run_fine_tune_all_datasets(
     assert isinstance(result, FineTuneResult)
     assert result.dataset == "all"
     assert result.dataset_results is not None
-    assert len(result.dataset_results) == 5
+    assert len(result.dataset_results) == len(DATASET_REGISTRY)
     assert "dblp-acm" in result.dataset_results
     assert "abt-buy" in result.dataset_results
+    assert "opensanctions-pairs" in result.dataset_results
+    assert "usorg-bench" in result.dataset_results
     mock_trainer.train.assert_called_once()
     mock_model.save_pretrained.assert_called_once()

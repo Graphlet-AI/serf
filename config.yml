@@ -10,7 +10,7 @@ models:
   # not finish. LiteLLM retries a timeout, so a bounded wait costs a retry
   # where an unbounded one costs the run.
   request_timeout_seconds: 60
-  teacher_request_timeout_seconds: 360
+  teacher_request_timeout_seconds: 480
 
   # The blocking embedding. It won `serf blocking-sweep` over the five Leipzig
   # benchmarks against every candidate that fits 3B parameters and 1024
@@ -28,13 +28,13 @@ models:
   # sides get the same prefix. Leave empty for models trained without one.
   embedding_prompt: "Represent this sentence for searching relevant passages: "
   student: "openai/gpt-oss-120b-maas"
-  # Gemini 4 Neon (configured size large) is the teacher/reflection model.
-  # Thinking models spend reasoning tokens before emitting instruction rewrites,
-  # and return empty content when max_tokens is too small. models.max_tokens
-  # below is 65536, so there is room, and teacher_reasoning_effort sets the
-  # thinking budget to "large" (normalized to LiteLLM's "high" reasoning effort).
-  teacher: "gemini/gemini-4-neon"
-  teacher_reasoning_effort: "large"
+  # Gemini Helium (configured at maximum/xhigh reasoning effort) is the
+  # teacher/reflection model. Thinking models spend reasoning tokens before
+  # emitting instruction rewrites, and return empty content when max_tokens is
+  # too small. models.max_tokens below is 65536, so there is room, and
+  # teacher_reasoning_effort sets the thinking level to "xhigh" (maximum).
+  teacher: "gemini/gemini-helium"
+  teacher_reasoning_effort: "xhigh"
   llm: "${models.student}"
   analyze_llm: "${models.teacher}"
   temperature: 0.0
@@ -420,3 +420,18 @@ benchmarks:
       train_records: 6000
       val_records: 2100
       holdout_records: 2100
+    opensanctions-pairs:
+      url: "https://data.opensanctions.org/contrib/training/pairs-20251209.json.gz"
+      domain: sanctions-osint
+      difficulty: hard
+      train_records: 3600
+      val_records: 1200
+      holdout_records: 1200
+    usorg-bench:
+      url: "https://huggingface.co/datasets/tensorust/usorg-bench/resolve/v1.0.1/fixture/pairs.csv"
+      records_url: "https://huggingface.co/datasets/tensorust/usorg-bench/resolve/v1.0.1/fixture/records.csv"
+      domain: organizations
+      difficulty: hard
+      train_records: 6000
+      val_records: 1200
+      holdout_records: 1200

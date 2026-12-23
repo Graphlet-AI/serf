@@ -524,7 +524,21 @@ def _create_vertex_maas_lm(model: str, *, temperature: float, max_tokens: int) -
 _REASONING_EFFORT_ALIASES: dict[str, str] = {
     "small": "low",
     "large": "high",
+    "xlarge": "xhigh",
+    "max": "xhigh",
+    "maximum": "xhigh",
 }
+
+_GEMINI_XHIGH_MODEL_METADATA: dict[str, Any] = {
+    "max_input_tokens": 1048576,
+    "max_output_tokens": 65536,
+    "litellm_provider": "gemini",
+    "mode": "chat",
+    "supports_reasoning": True,
+    "supports_xhigh_reasoning_effort": True,
+}
+for _helium_key in ("gemini/gemini-helium", "gemini-helium", "vertex_ai/gemini-helium"):
+    litellm.model_cost.setdefault(_helium_key, dict(_GEMINI_XHIGH_MODEL_METADATA))
 
 
 def _create_gemini_lm(
@@ -539,7 +553,7 @@ def _create_gemini_lm(
     Parameters
     ----------
     model : str
-        Gemini model identifier (e.g. ``gemini/gemini-4-neon``)
+        Gemini model identifier (e.g. ``gemini/gemini-helium``)
     temperature : float
         Sampling temperature
     max_tokens : int

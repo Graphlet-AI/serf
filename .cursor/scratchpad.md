@@ -240,6 +240,12 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
 - [x] Configure teacher model to `gemini/gemini-4-argon` with `models.teacher_reasoning_effort: "medium"` in `config.yml` and `src/serf/dspy/lm.py`
 - [x] Complete GEPA training with improved blocking model and record validation & holdout metrics in `experiments/gepa-tuning-results.md`
 - [x] Configure `gemini/gemini-4-neon` teacher with `models.teacher_reasoning_effort: "large"` (`reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
+- [x] Update teacher model to `gemini/gemini-helium` (`models.teacher_reasoning_effort: "large"`, `reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
+- [x] Upgrade `gemini/gemini-helium` teacher to maximum (`xhigh`, `thinkingLevel="xhigh"`) reasoning effort and rerun 5-dataset GEPA training + disjoint holdout evaluation
+- [x] Add Dataset 1 (`opensanctions-pairs`) and Dataset 2 (`usorg-bench`) to `config.yml`, `src/serf/eval/benchmarks.py`, `src/serf/dspy/schemas/`, `src/serf/dspy/dataset_signatures.py`, and test suite
+- [x] Run baseline holdout benchmark (`serf benchmark --eval-split holdout --max-iterations 3 --signature-mode per-dataset`) on `opensanctions-pairs` and `usorg-bench`
+- [x] Run contrastive embedding fine-tuning (`serf fine-tune`) on `opensanctions-pairs` and `usorg-bench`
+- [x] Run GEPA prompt optimization (`serf train`) with `gemini/gemini-helium` (`xhigh`) teacher and evaluate on disjoint holdout splits for `opensanctions-pairs` and `usorg-bench`
 - [x] Final verification: linters, typecheck, tests, commit, push, update PR
 
 ## Executor's Feedback or Assistance Requests
@@ -291,6 +297,38 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
     - `walmart-amazon`: validation F1 `0.8576 -> 0.9495` (`+0.0919`, Pareto front `0.9654`), disjoint holdout F1 `0.8528 -> 0.9686` (`+0.1158`).
     - `dblp-scholar`: validation F1 `0.5784 -> 0.9585` (`+0.3801`, Pareto front `0.9675`), disjoint holdout F1 `0.6671 -> 0.9661` (`+0.2990`).
     - 5-dataset mean F1: validation `0.8314 -> 0.9429` (`+0.1115`), disjoint holdout `0.8452 -> 0.9474` (`+0.1022`), surpassing the Argon teacher run on 4 of 5 datasets (`dblp-acm`, `abt-buy`, `walmart-amazon`, and `dblp-scholar`).
+  - Completed new 5-dataset GEPA training run with `gemini/gemini-helium` as teacher configured at `models.teacher_reasoning_effort: "large"` (`reasoning_effort="high"`, `max_tokens: 65536`, `models.teacher_request_timeout_seconds: 360`) on branch `cursor/gepa-helium-training-66f9`:
+    - `dblp-acm` (`--max-metric-calls 155`): validation F1 `0.9847 -> 0.9887` (`+0.0040`, Pareto front `0.9898`), disjoint holdout F1 `0.9879 -> 0.9908` (`+0.0029`, surpassing Neon `0.9891` and Argon `0.9849`).
+    - `abt-buy` (`--max-metric-calls 155`): validation F1 `0.9077 -> 0.9771` (`+0.0694`, Pareto front `0.9885`, surpassing Neon `0.9688` and Argon `0.9761`), disjoint holdout F1 `0.9225 -> 0.9527` (`+0.0302`).
+    - `amazon-google` (`--max-metric-calls 320`): validation F1 `0.8300 -> 0.8555` (`+0.0255`, Pareto front `0.8828`, surpassing Neon `0.8430`), disjoint holdout F1 `0.8028 -> 0.8527` (`+0.0498`).
+    - `walmart-amazon` (`--max-metric-calls 480`): validation F1 `0.8811 -> 0.9227` (`+0.0416`, Pareto front `0.9374`), disjoint holdout F1 `0.8784 -> 0.9199` (`+0.0415`) while preserving valid block partition semantics.
+    - `dblp-scholar` (`--max-metric-calls 320`): validation F1 `0.5758 -> 0.9616` (`+0.3858`, Pareto front `0.9687`, surpassing Neon `0.9585`), disjoint holdout F1 `0.6825 -> 0.9565` (`+0.2740`).
+    - 5-dataset mean F1: validation `0.8359 -> 0.9411` (`+0.1053`, Pareto front mean `0.9534`), disjoint holdout `0.8548 -> 0.9345` (`+0.0797`).
+  - Upgraded `gemini/gemini-helium` teacher to maximum (`xhigh`) reasoning effort (`models.teacher_reasoning_effort: "xhigh"` mapped to LiteLLM `thinkingConfig: {"thinkingLevel": "xhigh", "includeThoughts": True}`, registered `gemini/gemini-helium` in `litellm.model_cost` with `"supports_xhigh_reasoning_effort": True`, included `teacher_reasoning_effort` in `run_log_dir` SHA-256 fingerprint, and pinned `dspy<3.4.0` so `dspy.LM` uses LiteLLM rather than `lm15` which clamps `xhigh` to `high`) and reran 5-dataset GEPA training:
+    - `dblp-acm` (`--max-metric-calls 320`): validation F1 `0.9861 -> 0.9890` (`+0.0029`, Pareto front `0.9907`), disjoint holdout F1 `0.9817 -> 0.9874` (`+0.0057`).
+    - `abt-buy` (`--max-metric-calls 155`): validation F1 `0.9181 -> 0.9695` (`+0.0514`, Pareto front `0.9758`), disjoint holdout F1 `0.9125 -> 0.9610` (`+0.0485`, highest `abt-buy` holdout F1 across all teacher runs).
+    - `amazon-google` (`--max-metric-calls 320`): validation F1 `0.8082 -> 0.8521` (`+0.0439`, Pareto front `0.8830`), disjoint holdout F1 `0.8262 -> 0.8368` (`+0.0106`).
+    - `walmart-amazon` (`--max-metric-calls 480`): validation F1 `0.8941 -> 0.9038` (`+0.0098`, Pareto front `0.9327`), disjoint holdout F1 `0.8547 -> 0.9019` (`+0.0472`).
+    - `dblp-scholar` (`--max-metric-calls 320`): validation F1 `0.5667 -> 0.6512` (`+0.0845`, Pareto front `0.6723`), disjoint holdout F1 `0.6836 -> 0.7379` (`+0.0543`).
+    - 5-dataset mean F1 (`xhigh`, strict block-partition outputs): validation `0.8346 -> 0.8731` (`+0.0385`, Pareto front mean `0.8909`), disjoint holdout `0.8517 -> 0.8850` (`+0.0332`).
+  - Pinned `"dspy-ai>=3.0.3,<3.4.0"` and `"dspy>=3.0.3,<3.4.0"` in `pyproject.toml` because `dspy>=3.4.0` introduced `lm15`, which clamps Gemini `xhigh` reasoning effort to `high` and rejects the Vertex MaaS double-publisher model path `openai/openai/gpt-oss-120b-maas` in `dspy 3.5.0`.
+  - Added Dataset 1 (`opensanctions-pairs`, Smith et al., NeurIPS 2026 Evaluations and Datasets Track, `arXiv:2603.11051`, 3,000 entity-disjoint analyst-judged pairs = 6,000 records, 1,956 gold pairs) and Dataset 2 (`usorg-bench`, `tensorust/usorg-bench@v1.0.1`, 4,760 entity-disjoint pairs = 9,520 records, 2,025 gold pairs):
+    - Configured split budgets in `config.yml` (`opensanctions-pairs`: `3600 / 1200 / 1200` yielding `111 / 40 / 38` usable examples; `usorg-bench`: `6000 / 1200 / 1200` yielding `184 / 40 / 38` usable examples).
+    - Added downloaders and DeepMatcher-format `data.zip` builders (`_build_opensanctions_zip`, `_build_usorg_bench_zip`) and string-typed CSV loading (`_STRING_COLUMNS` for `zip5`, `identifiers`, and `birth_date`) in `src/serf/eval/benchmarks.py`.
+    - Added typed record schemas in `src/serf/dspy/schemas/opensanctions_pairs.py` (`OpenSanctionsLeftRecord`, `OpenSanctionsRightRecord`, `OpenSanctionsPairsCandidate`) and `src/serf/dspy/schemas/usorg_bench.py` (`UsorgLeftRecord`, `UsorgRightRecord`, `UsorgBenchCandidate`).
+    - Profiled both datasets via Spark SQL (`serf profile-benchmark`) and added `OpenSanctionsPairsBlockMatch` and `UsorgBenchBlockMatch` to `src/serf/dspy/dataset_signatures.py`.
+    - Updated `tests/test_benchmarks.py`, `tests/test_dataset_schemas.py`, `tests/test_dataset_signatures.py`, `tests/test_splits.py`, and `tests/test_fine_tune.py` (791 passed).
+  - Measured baseline 3-iteration end-to-end holdout benchmarks (`serf benchmark --eval-split holdout --max-iterations 3 --signature-mode per-dataset --concurrency 8`), ran contrastive embedding fine-tuning (`serf fine-tune`), and completed GEPA prompt optimization (`serf train`) with `gemini/gemini-helium` (`xhigh`) teacher on both new datasets (`seed=42`, `0%` train/val overlap):
+    - **`opensanctions-pairs`** (`1,200` holdout records, `460` gold pairs):
+      - **Baseline 3-iteration holdout benchmark** (raw `bge-small-en-v1.5` + untrained signature): Precision **0.9953**, Recall **0.9239**, **F1 0.9583** (`425` TP, `2` FP, `427` scored pairs).
+      - **Contrastive fine-tuning** (`serf fine-tune opensanctions-pairs --epochs 2 --batch-size 16`): holdout cosine F1 `0.9492 -> 0.9566` (`+0.0075`), holdout blocking recall `0.9217 -> 0.9239` (`+0.0022`).
+      - **Contrastive blocker + untrained signature (3-iteration holdout)**: Precision **0.9977**, Recall **0.9304**, **F1 0.9629** (`+0.0046` over raw baseline, `428` TP, `1` FP).
+      - **GEPA prompt optimization (`serf train`, `111` train / `35` val / `39` holdout blocks, `--max-metric-calls 320`)**: validation F1 `0.9830 -> 0.9855` (`+0.0025`, Candidate 1, Pareto frontier `0.9944`, `32/35` val blocks at `1.0000`), single-pass holdout block F1 `0.9729 -> 0.9753` (`+0.0023`), 3-iteration holdout pair F1 `0.9432` (Precision `0.9881`, Recall `0.9022`). Saved to `data/trained_prompts/opensanctions-pairs_gepa.json`.
+    - **`usorg-bench`** (`1,201` holdout records, `321` gold pairs):
+      - **Baseline 3-iteration holdout benchmark** (raw `bge-small-en-v1.5` + untrained signature): Precision **0.9759**, Recall **0.7570**, **F1 0.8526** (`243` TP, `6` FP, `249` scored pairs).
+      - **Contrastive fine-tuning** (`serf fine-tune usorg-bench --epochs 2 --batch-size 32`): holdout cosine AP `0.9460 -> 0.9608` (`+0.0148`), holdout blocking recall `0.7259 -> 0.7757` (`+0.0498`, `233 -> 249` gold pairs, `-18.2%` missed gold pairs, `-3.4%` candidate pairs).
+      - **Contrastive blocker + untrained signature (3-iteration holdout)**: Precision **0.9721**, Recall **0.7601**, **F1 0.8531** (`+0.0005` over raw baseline, `244` TP, `7` FP).
+      - **GEPA prompt optimization (`serf train`, `186` train / `35` val / `38` holdout blocks, `--max-metric-calls 640`)**: validation F1 `0.9306 -> 0.9360` (`+0.0054`, Candidate 11, Pareto frontier `0.9698`, `18/35` val blocks at `1.0000`), single-pass macro-block holdout F1 `0.9046 -> 0.8870`, and **3-iteration end-to-end holdout pair F1 `0.8627` (`+0.0101` over baseline and `+0.0096` over contrastive untrained; Precision `0.9919`, Recall `0.7632`, `245` TP, `2` FP — cutting false positives by 71.4%)**. Saved to `data/trained_prompts/usorg-bench_gepa.json`.
 
 - **Research & Architecture Documentation Port from PR #19**:
 
@@ -679,3 +717,11 @@ Invalid argument` if pointed at `/cursor/stores/self/`. Keep `data/models` and `
 - **GEPA's rollout bar updates per batch, not per block.** `dspy.GEPA` stays at `0/520` until all
   35 validation blocks finish. Read `len(dspy.cache.disk_cache)` to observe block-by-block student
   completions during a batch.
+- **`dspy>=3.4.0` swaps `litellm` for `dspy._vendor.lm15` by default (`engine="auto"`).** `lm15`
+  checks `gemini_level_class(model)`, which matches only `gemini-3` and `gemini-4` substrings, so
+  `gemini-helium` falls back to `thinkingBudget: 24576` instead of `thinkingLevel: "xhigh"` (and
+  `lm15` clamps `xhigh` to `high` even for level-class models). Pinning `dspy<3.4.0` (`3.3.1`) plus
+  registering `gemini/gemini-helium` in `litellm.model_cost` with
+  `"supports_xhigh_reasoning_effort": True` routes requests through `litellm.completion` with
+  `thinkingConfig: {"thinkingLevel": "xhigh", "includeThoughts": True}`.
+

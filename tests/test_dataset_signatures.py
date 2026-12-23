@@ -15,6 +15,8 @@ from serf.dspy.dataset_signatures import (
     AmazonGoogleBlockMatch,
     DblpAcmBlockMatch,
     DblpScholarBlockMatch,
+    OpenSanctionsPairsBlockMatch,
+    UsorgBenchBlockMatch,
     WalmartAmazonBlockMatch,
     get_dataset_spec,
 )
@@ -38,6 +40,8 @@ def test_registry_covers_every_benchmark_dataset() -> None:
         ("abt-buy", AbtBuyBlockMatch),
         ("amazon-google", AmazonGoogleBlockMatch),
         ("walmart-amazon", WalmartAmazonBlockMatch),
+        ("opensanctions-pairs", OpenSanctionsPairsBlockMatch),
+        ("usorg-bench", UsorgBenchBlockMatch),
     ],
 )
 def test_registry_returns_the_right_signature(
@@ -207,6 +211,24 @@ MEASURED_FINDINGS: dict[str, tuple[str, ...]] = {
         # Price is within 25% on 79.9% of gold pairs against 24.0% of near misses
         # and is comparable on 89.6% of them.
         "most useful attribute here after the title",
+    ),
+    "opensanctions-pairs": (
+        # Primary names in the bottom decile have 0.0 token overlap because one
+        # side is in Cyrillic, Arabic, or CJK while the transliteration sits in
+        # aliases.
+        "Cross-match `name` against `aliases` across both scripts and languages",
+        # Birth/incorporation date agrees on 86.6% of gold pairs against 0.27%
+        # of near misses, while Identifiers agree on 64.0% against 0.08%.
+        "Compare `identifiers` by identifier type, not by whole-string equality",
+    ),
+    "usorg-bench": (
+        # Exact name equality holds on only 6.1% of gold pairs while hard
+        # non-matches have identical names in different states.
+        "Do not rely on name similarity alone",
+        # State agrees on 97.4% of gold pairs against 11.1% of near misses, city
+        # on 91.4% against 2.4%, zip5 on 87.3% against 0.73%, and address on
+        # 67.4% against 0.26%.
+        "Location agreement is the sharpest discriminator on this dataset",
     ),
 }
 

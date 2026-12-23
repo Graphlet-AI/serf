@@ -243,6 +243,9 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
 - [x] Update teacher model to `gemini/gemini-helium` (`models.teacher_reasoning_effort: "large"`, `reasoning_effort="high"`) and run 5-dataset GEPA training + disjoint holdout evaluation
 - [x] Upgrade `gemini/gemini-helium` teacher to maximum (`xhigh`, `thinkingLevel="xhigh"`) reasoning effort and rerun 5-dataset GEPA training + disjoint holdout evaluation
 - [x] Add Dataset 1 (`opensanctions-pairs`) and Dataset 2 (`usorg-bench`) to `config.yml`, `src/serf/eval/benchmarks.py`, `src/serf/dspy/schemas/`, `src/serf/dspy/dataset_signatures.py`, and test suite
+- [x] Run baseline holdout benchmark (`serf benchmark --eval-split holdout --max-iterations 3 --signature-mode per-dataset`) on `opensanctions-pairs` and `usorg-bench`
+- [x] Run contrastive embedding fine-tuning (`serf fine-tune`) on `opensanctions-pairs` and `usorg-bench`
+- [x] Run GEPA prompt optimization (`serf train`) with `gemini/gemini-helium` (`xhigh`) teacher and evaluate on disjoint holdout splits for `opensanctions-pairs` and `usorg-bench`
 - [x] Final verification: linters, typecheck, tests, commit, push, update PR
 
 ## Executor's Feedback or Assistance Requests
@@ -315,6 +318,17 @@ in `experiments/per-dataset-signature-baseline.md` and summarised in the README.
     - Added typed record schemas in `src/serf/dspy/schemas/opensanctions_pairs.py` (`OpenSanctionsLeftRecord`, `OpenSanctionsRightRecord`, `OpenSanctionsPairsCandidate`) and `src/serf/dspy/schemas/usorg_bench.py` (`UsorgLeftRecord`, `UsorgRightRecord`, `UsorgBenchCandidate`).
     - Profiled both datasets via Spark SQL (`serf profile-benchmark`) and added `OpenSanctionsPairsBlockMatch` and `UsorgBenchBlockMatch` to `src/serf/dspy/dataset_signatures.py`.
     - Updated `tests/test_benchmarks.py`, `tests/test_dataset_schemas.py`, `tests/test_dataset_signatures.py`, `tests/test_splits.py`, and `tests/test_fine_tune.py` (791 passed).
+  - Measured baseline 3-iteration end-to-end holdout benchmarks (`serf benchmark --eval-split holdout --max-iterations 3 --signature-mode per-dataset --concurrency 8`), ran contrastive embedding fine-tuning (`serf fine-tune`), and completed GEPA prompt optimization (`serf train`) with `gemini/gemini-helium` (`xhigh`) teacher on both new datasets (`seed=42`, `0%` train/val overlap):
+    - **`opensanctions-pairs`** (`1,200` holdout records, `460` gold pairs):
+      - **Baseline 3-iteration holdout benchmark** (raw `bge-small-en-v1.5` + untrained signature): Precision **0.9953**, Recall **0.9239**, **F1 0.9583** (`425` TP, `2` FP, `427` scored pairs).
+      - **Contrastive fine-tuning** (`serf fine-tune opensanctions-pairs --epochs 2 --batch-size 16`): holdout cosine F1 `0.9492 -> 0.9566` (`+0.0075`), holdout blocking recall `0.9217 -> 0.9239` (`+0.0022`).
+      - **Contrastive blocker + untrained signature (3-iteration holdout)**: Precision **0.9977**, Recall **0.9304**, **F1 0.9629** (`+0.0046` over raw baseline, `428` TP, `1` FP).
+      - **GEPA prompt optimization (`serf train`, `111` train / `35` val / `39` holdout blocks, `--max-metric-calls 320`)**: validation F1 `0.9830 -> 0.9855` (`+0.0025`, Candidate 1, Pareto frontier `0.9944`, `32/35` val blocks at `1.0000`), single-pass holdout block F1 `0.9729 -> 0.9753` (`+0.0023`), 3-iteration holdout pair F1 `0.9432` (Precision `0.9881`, Recall `0.9022`). Saved to `data/trained_prompts/opensanctions-pairs_gepa.json`.
+    - **`usorg-bench`** (`1,201` holdout records, `321` gold pairs):
+      - **Baseline 3-iteration holdout benchmark** (raw `bge-small-en-v1.5` + untrained signature): Precision **0.9759**, Recall **0.7570**, **F1 0.8526** (`243` TP, `6` FP, `249` scored pairs).
+      - **Contrastive fine-tuning** (`serf fine-tune usorg-bench --epochs 2 --batch-size 32`): holdout cosine AP `0.9460 -> 0.9608` (`+0.0148`), holdout blocking recall `0.7259 -> 0.7757` (`+0.0498`, `233 -> 249` gold pairs, `-18.2%` missed gold pairs, `-3.4%` candidate pairs).
+      - **Contrastive blocker + untrained signature (3-iteration holdout)**: Precision **0.9721**, Recall **0.7601**, **F1 0.8531** (`+0.0005` over raw baseline, `244` TP, `7` FP).
+      - **GEPA prompt optimization (`serf train`, `186` train / `35` val / `38` holdout blocks, `--max-metric-calls 640`)**: validation F1 `0.9306 -> 0.9360` (`+0.0054`, Candidate 11, Pareto frontier `0.9698`, `18/35` val blocks at `1.0000`), single-pass macro-block holdout F1 `0.9046 -> 0.8870`, and **3-iteration end-to-end holdout pair F1 `0.8627` (`+0.0101` over baseline and `+0.0096` over contrastive untrained; Precision `0.9919`, Recall `0.7632`, `245` TP, `2` FP — cutting false positives by 71.4%)**. Saved to `data/trained_prompts/usorg-bench_gepa.json`.
 
 - **Research & Architecture Documentation Port from PR #19**:
 

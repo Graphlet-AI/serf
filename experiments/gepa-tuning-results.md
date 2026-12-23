@@ -20,14 +20,28 @@ prompt is actually better on records nothing in the run was allowed to see.
 
 ### Gemini Helium teacher (`models.teacher_reasoning_effort: "xhigh"`)
 
-| Dataset                              | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
-| ------------------------------------ | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
-| dblp-acm (contrastive, 35-val)       |       90 |     35 |         36 | 0.9861 → 0.9890        | 0.9817 → 0.9874            |  **+0.0057** |
-| abt-buy (contrastive, 25-val)        |       22 |     25 |         25 | 0.9181 → 0.9695        | 0.9125 → 0.9610            |  **+0.0485** |
-| amazon-google (contrastive, 35-val)  |       65 |     35 |         35 | 0.8082 → 0.8521        | 0.8262 → 0.8368            |  **+0.0106** |
-| walmart-amazon (contrastive, 35-val) |      144 |     35 |         41 | 0.8941 → 0.9038        | 0.8547 → 0.9019            |  **+0.0472** |
-| dblp-scholar (contrastive, 35-val)   |      116 |     35 |         45 | 0.5667 → 0.6512        | 0.6836 → 0.7379            |  **+0.0543** |
-| **5-dataset mean (Helium `xhigh`)**  |          |        |            | **0.8346 → 0.8731**    | **0.8517 → 0.8850**        |  **+0.0332** |
+| Dataset                                  | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
+| ---------------------------------------- | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
+| dblp-acm (contrastive, 35-val)           |       90 |     35 |         36 | 0.9861 → 0.9890        | 0.9817 → 0.9874            |  **+0.0057** |
+| abt-buy (contrastive, 25-val)            |       22 |     25 |         25 | 0.9181 → 0.9695        | 0.9125 → 0.9610            |  **+0.0485** |
+| amazon-google (contrastive, 35-val)      |       65 |     35 |         35 | 0.8082 → 0.8521        | 0.8262 → 0.8368            |  **+0.0106** |
+| walmart-amazon (contrastive, 35-val)     |      144 |     35 |         41 | 0.8941 → 0.9038        | 0.8547 → 0.9019            |  **+0.0472** |
+| dblp-scholar (contrastive, 35-val)       |      116 |     35 |         45 | 0.5667 → 0.6512        | 0.6836 → 0.7379            |  **+0.0543** |
+| opensanctions-pairs (contrastive, 35-val)|      111 |     35 |         39 | 0.9830 → 0.9855        | 0.9729 → 0.9753            |  **+0.0023** |
+| usorg-bench (contrastive, 35-val)        |      186 |     35 |         38 | 0.9306 → 0.9360        | 0.9046 → 0.8870            |      -0.0176 |
+| **5-dataset mean (Helium `xhigh`)**      |          |        |            | **0.8346 → 0.8731**    | **0.8517 → 0.8850**        |  **+0.0332** |
+| **7-dataset mean (Helium `xhigh`)**      |          |        |            | **0.8695 → 0.8982**    | **0.8766 → 0.8982**        |  **+0.0216** |
+
+### Three-iteration end-to-end holdout benchmark (`serf benchmark --eval-split holdout --max-iterations 3`) on the two new datasets
+
+| Dataset             | Pipeline configuration                                                | Precision  | Recall     | Holdout F1 | TP / FP / Gold |
+| ------------------- | --------------------------------------------------------------------- | ---------: | ---------: | ---------: | -------------: |
+| opensanctions-pairs | Baseline (`bge-small-en-v1.5` + untrained signature)                  |     0.9953 |     0.9239 |     0.9583 | 425 / 2 / 460  |
+| opensanctions-pairs | Contrastive fine-tuned blocker + untrained signature                  | **0.9977** | **0.9304** | **0.9629** | 428 / 1 / 460  |
+| opensanctions-pairs | Contrastive fine-tuned blocker + GEPA-trained signature (`--trained-prompts`) |     0.9881 |     0.9022 |     0.9432 | 415 / 5 / 460  |
+| usorg-bench         | Baseline (`bge-small-en-v1.5` + untrained signature)                  |     0.9759 |     0.7570 |     0.8526 | 243 / 6 / 321  |
+| usorg-bench         | Contrastive fine-tuned blocker + untrained signature                  |     0.9721 |     0.7601 |     0.8531 | 244 / 7 / 321  |
+| usorg-bench         | Contrastive fine-tuned blocker + GEPA-trained signature (`--trained-prompts`) | **0.9919** | **0.7632** | **0.8627** | 245 / 2 / 321  |
 
 ### Gemini Helium teacher (`models.teacher_reasoning_effort: "large"`)
 
@@ -110,6 +124,32 @@ mean F1, **+0.0332**; Pareto frontier mean **0.8909**):
   - **Candidate 6 (Iteration 11, winner)**: validation F1 **0.6512** (**+0.0845** over baseline),
     Pareto frontier **0.6723**, disjoint holdout F1 **0.7379** (**+0.0543** over baseline).
   - Saved `6,379 → 20,395` character instructions to `data/trained_prompts/dblp-scholar_gepa.json`.
+
+- **`opensanctions-pairs` (`111` train / `35` val / `39` holdout blocks, `--max-metric-calls 320`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.9830** (31 of 35 validation blocks at 1.0000),
+    single-pass holdout block F1 **0.9729**, 3-iteration end-to-end holdout pair F1 **0.9583**
+    (raw BGE blocker) and **0.9629** (contrastive fine-tuned blocker; Precision **0.9977**, Recall **0.9304**).
+  - **Candidate 1 (Iteration 2, winner)**: validation F1 **0.9855** (**+0.0025** over baseline,
+    32 of 35 validation blocks at 1.0000), Pareto frontier **0.9944** (33 of 35 validation blocks
+    at 1.0000 across Candidates 0–7), single-pass disjoint holdout block F1 **0.9753**
+    (**+0.0023** over baseline), 3-iteration end-to-end holdout pair F1 **0.9432** (Precision **0.9881**,
+    Recall **0.9022**).
+  - Saved `9,572 → 15,649` character instructions to `data/trained_prompts/opensanctions-pairs_gepa.json`.
+
+- **`usorg-bench` (`186` train / `35` val / `38` holdout blocks, `--max-metric-calls 640`)**:
+  - **Candidate 0 (shipped baseline)**: validation F1 **0.9306** (14 of 35 validation blocks at 1.0000),
+    single-pass holdout block F1 **0.9046**, 3-iteration end-to-end holdout pair F1 **0.8526**
+    (raw BGE blocker; Precision **0.9759**, Recall **0.7570**) and **0.8531** (contrastive fine-tuned
+    blocker; Precision **0.9721**, Recall **0.7601**).
+  - **Candidates 1–10 (Iterations 1–10)**: climbed to validation F1 **0.9341** (`Cand 10`, 15 of 35
+    validation blocks at 1.0000).
+  - **Candidate 11 (Iteration 11, winner)**: validation F1 **0.9360** (**+0.0054** over baseline,
+    18 of 35 validation blocks at 1.0000), Pareto frontier **0.9698** (23 of 35 validation blocks
+    at 1.0000 across Candidates 0–15), single-pass unweighted holdout block F1 **0.8870**, and
+    3-iteration end-to-end holdout pair F1 **0.8627** (**+0.0101** over baseline; Precision
+    **0.9919**, Recall **0.7632**, cutting false positives by 71.4% from 7 down to 2 while lifting
+    recall from 0.7570 to 0.7632).
+  - Saved `7,804 → 14,295` character instructions to `data/trained_prompts/usorg-bench_gepa.json`.
 
 ## Gemini Helium (`large` / `"high"` reasoning effort) across all five datasets
 
@@ -569,3 +609,21 @@ Two things follow for the setup rather than for the prompt:
     `/opt/cursor/artifacts/gepa_helium_xhigh_train_dblp-scholar.log`, state
     `data/gepa_logs/dblp-scholar/57975971474f/gepa_state.bin`, program
     `data/trained_prompts/dblp-scholar_gepa.json`.
+  - `opensanctions-pairs` (`--max-metric-calls 320 --num-threads 6`,
+    `--blocking-model data/models/fine-tuned-opensanctions-pairs-bge-small-contrastive`):
+    Logs `/opt/cursor/artifacts/gepa_helium_xhigh_train_opensanctions-pairs.log`,
+    `/opt/cursor/artifacts/bench_holdout_untrained_opensanctions-pairs.log`,
+    `/opt/cursor/artifacts/bench_holdout_contrastive_untrained_opensanctions-pairs.log`, and
+    `/opt/cursor/artifacts/bench_holdout_contrastive_trained_opensanctions-pairs.log`, state
+    `data/gepa_logs/opensanctions-pairs/83ec5366e0df/gepa_state.bin`, program
+    `data/trained_prompts/opensanctions-pairs_gepa.json`.
+  - `usorg-bench` (`--max-metric-calls 640 --num-threads 6`,
+    `--blocking-model data/models/fine-tuned-usorg-bench-bge-small-contrastive`):
+    Logs `/opt/cursor/artifacts/gepa_helium_xhigh_train_usorg-bench.log`,
+    `/opt/cursor/artifacts/gepa_helium_xhigh_train_usorg-bench_480.log`,
+    `/opt/cursor/artifacts/gepa_helium_xhigh_train_usorg-bench_640.log`,
+    `/opt/cursor/artifacts/bench_holdout_untrained_usorg-bench.log`,
+    `/opt/cursor/artifacts/bench_holdout_contrastive_untrained_usorg-bench.log`, and
+    `/opt/cursor/artifacts/bench_holdout_contrastive_trained_usorg-bench.log`, state
+    `data/gepa_logs/usorg-bench/215125dbfa5c/gepa_state.bin`, program
+    `data/trained_prompts/usorg-bench_gepa.json`.

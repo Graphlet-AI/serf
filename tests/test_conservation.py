@@ -1,10 +1,11 @@
 """Tests for proving resolution lost nothing, and recovering it when it did."""
 
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from serf.dspy.types import Entity
+from serf.dspy.types import BlockResolution, Entity, EntityBlock
 from serf.merge.canonical import CanonicalRecord
 from serf.merge.conservation import (
     MISSING_IN_OUTPUT_REASON,
@@ -12,6 +13,7 @@ from serf.merge.conservation import (
     coverage_of,
     recover_dropped_records,
 )
+from serf.pipeline import ERConfig, _resolve_blocks_with_llm
 
 A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -231,3 +233,39 @@ def test_a_reference_to_an_id_nobody_ever_issued_still_dangles() -> None:
 
     assert report.invalid_reference_ids == [GHOST]
     assert not report.passes
+
+
+def test_overlapping_blocks_conserve_every_entity_without_duplication() -> None:
+    """k=3 and union blocking place entities in multiple blocks; merging still conserves 100%."""
+    e1 = Entity(id=1, uuid=A, name="Firm Alpha")
+    e2 = Entity(id=2, uuid=B, name="Firm Alpha LLC")
+    e3 = Entity(id=3, uuid=C, name="Firm Beta")
+    entities = [e1, e2, e3]
+
+    # Overlapping blocks: e1 and e2 appear in two blocks, e3 appears in two blocks
+    blocks = [
+        EntityBlock(block_key="name_block_0", block_size=2, entities=[e1, e2]),
+        EntityBlock(block_key="name_block_1", block_size=2, entities=[e1, e3]),
+        EntityBlock(block_key="json_block_0", block_size=2, entities=[e2, e3]),
+    ]
+    resolutions = [
+        BlockResolution(block_key="name_block_0", groups=[[1, 2]], resolved_entities=[e1]),
+        BlockResolution(block_key="name_block_1", groups=[[1], [3]], resolved_entities=[e1, e3]),
+        BlockResolution(block_key="json_block_0", groups=[[2], [3]], resolved_entities=[e2, e3]),
+    ]
+
+    mock_matcher = MagicMock()
+    mock_matcher.resolve_blocks = AsyncMock(return_value=resolutions)
+    with patch("serf.match.matcher.EntityMatcher", return_value=mock_matcher):
+        resolved = _resolve_blocks_with_llm(entities, blocks, ERConfig(model="test-model"))
+
+    assert len(resolved) == 2
+    minted = {e.uuid for e in resolved if e.uuid} - {A, B, C}
+    report = check_conservation(
+        [{"uuid": e.uuid} for e in entities],
+        resolved,
+        minted_uuids=minted,
+    )
+    assert report.passes
+    assert report.coverage_pct == 100.0
+    assert report.duplicated_ids == []

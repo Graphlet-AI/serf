@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from serf.config import config
 from serf.logs import get_logger
 
 logger = get_logger(__name__)
@@ -62,6 +63,7 @@ def main():
     output_file = args["output_file"]
     ids_file = args["ids_file"]
     target_block_size = args["target_block_size"]
+    k_clusters = int(args.get("k_clusters", 3))
 
     with open(ids_file) as f:
         ids = json.load(f)
@@ -81,11 +83,10 @@ def main():
             json.dump({"block_0": ids}, f)
         return
 
-    # One cluster per target_block_size records. A sqrt(n) cap here used to make
-    # target_block_size unreachable above n = target^2: at 66,879 records it asked
-    # for 258 clusters of 259 instead of 2,229 of 30, and the oversized-block split
-    # then tore apart pairs that clustering had found.
-    nlist = max(1, n // target_block_size)
+    # Scale nlist by k_clusters so average block size stays near
+    # target_block_size when each entity is assigned to its k nearest centroids.
+    nlist = min(n, max(1, (n * k_clusters) // target_block_size))
+    effective_k = min(k_clusters, nlist)
 
     faiss.normalize_L2(embeddings)
     quantizer = faiss.IndexFlatIP(dim)
@@ -93,14 +94,15 @@ def main():
     index.train(embeddings)
     index.add(embeddings)
 
-    _, assignments = index.quantizer.search(embeddings, 1)
+    _, assignments = index.quantizer.search(embeddings, effective_k)
 
     blocks = {}
-    for i, cluster_id in enumerate(assignments.flatten()):
-        block_key = f"block_{int(cluster_id)}"
-        if block_key not in blocks:
-            blocks[block_key] = []
-        blocks[block_key].append(ids[i])
+    for i, cluster_row in enumerate(assignments):
+        for cluster_id in cluster_row:
+            block_key = f"block_{int(cluster_id)}"
+            if block_key not in blocks:
+                blocks[block_key] = []
+            blocks[block_key].append(ids[i])
 
     with open(output_file, "w") as f:
         json.dump(blocks, f)
@@ -179,6 +181,7 @@ def cluster_in_subprocess(
     embeddings: np.ndarray,
     ids: list[str],
     target_block_size: int = 30,
+    k_clusters: int | None = None,
 ) -> dict[str, list[str]]:
     """Cluster embeddings using FAISS in an isolated subprocess.
 
@@ -192,12 +195,21 @@ def cluster_in_subprocess(
         Entity IDs corresponding to embedding rows
     target_block_size : int
         Target entities per cluster
+    k_clusters : int | None
+        Number of nearest centroids each entity is assigned to. Defaults to
+        config ``er.blocking.k_clusters``.
 
     Returns
     -------
     dict[str, list[str]]
         Mapping from block_key to list of entity IDs
     """
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+    )
+    if resolved_k < 1:
+        raise ValueError(f"k_clusters must be >= 1, got {resolved_k}")
+
     with tempfile.TemporaryDirectory() as tmpdir:
         embeddings_file = str(Path(tmpdir) / "embeddings.npy")
         ids_file = str(Path(tmpdir) / "ids.json")
@@ -216,10 +228,14 @@ def cluster_in_subprocess(
                 "output_file": output_file,
                 "ids_file": ids_file,
                 "target_block_size": target_block_size,
+                "k_clusters": resolved_k,
             }
         )
 
-        logger.info(f"Clustering {len(ids)} entities in subprocess (target={target_block_size})")
+        logger.info(
+            f"Clustering {len(ids)} entities in subprocess "
+            f"(target={target_block_size}, k={resolved_k})"
+        )
         result = subprocess.run(
             [sys.executable, "-c", FAISS_SCRIPT, args],
             capture_output=True,

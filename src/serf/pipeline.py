@@ -18,10 +18,11 @@ from uuid import uuid4
 import pandas as pd
 import yaml
 
-from serf.block.subprocess_embed import cluster_in_subprocess, embed_in_subprocess
+from serf.block.pipeline import SemanticBlockingPipeline
 from serf.config import config
 from serf.dspy.types import Entity, EntityBlock, IterationMetrics
 from serf.logs import get_logger
+from serf.match.run import collect_pairs, merge_matched_entities
 
 logger = get_logger(__name__)
 
@@ -61,6 +62,8 @@ class ERConfig:
         blocking_fields: list[str] | None = None,
         entity_type: str = "entity",
         blocking_method: str = "semantic",
+        blocking_strategy: str | None = None,
+        k_clusters: int | None = None,
         target_block_size: int = 30,
         max_block_size: int = 100,
         model: str | None = None,
@@ -74,6 +77,12 @@ class ERConfig:
         self.blocking_fields = blocking_fields
         self.entity_type = entity_type
         self.blocking_method = blocking_method
+        self.blocking_strategy = blocking_strategy or str(
+            config.get("er.blocking.strategy", "union")
+        )
+        self.k_clusters = (
+            k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+        )
         self.target_block_size = target_block_size
         self.max_block_size = max_block_size
         self.model = model or config.get("models.llm")
@@ -108,6 +117,8 @@ class ERConfig:
             blocking_fields=data.get("blocking_fields"),
             entity_type=data.get("entity_type", "entity"),
             blocking_method=blocking.get("method", "semantic"),
+            blocking_strategy=blocking.get("strategy"),
+            k_clusters=blocking.get("k_clusters"),
             target_block_size=blocking.get("target_block_size", 30),
             max_block_size=blocking.get("max_block_size", 100),
             model=matching.get("model"),
@@ -327,35 +338,21 @@ def run_pipeline(
         logger.info(f"\n=== Iteration {iteration} ===")
         logger.info(f"  Entities: {len(entities)}")
 
-        # Phase 1: Embed for blocking in subprocess (avoids MPS/FAISS conflicts)
-        texts = [e.text_for_embedding(cfg.blocking_fields) for e in entities]
-        embeddings = embed_in_subprocess(texts, model_name=model_name)
-
-        # Phase 2: Cluster with FAISS in subprocess
-        ids = [str(e.id) for e in entities]
-        effective_target = max(10, cfg.target_block_size // iteration)
-        block_assignments = cluster_in_subprocess(
-            embeddings, ids, target_block_size=effective_target
+        # Phase 1 & 2: Semantic blocking (honors strategy, k_clusters, max_block_size)
+        blocking_pipeline = SemanticBlockingPipeline(
+            model_name=model_name,
+            target_block_size=cfg.target_block_size,
+            max_block_size=cfg.max_block_size,
+            iteration=iteration,
+            blocking_fields=cfg.blocking_fields,
+            blocking_strategy=cfg.blocking_strategy,
+            k_clusters=cfg.k_clusters,
         )
-
-        # Build EntityBlocks
-        entity_map = {e.id: e for e in entities}
-        blocks: list[EntityBlock] = []
-        for bk, eids in block_assignments.items():
-            block_ents = [entity_map[int(eid)] for eid in eids]
-            blocks.append(
-                EntityBlock(
-                    block_key=bk,
-                    block_key_type="semantic",
-                    block_size=len(block_ents),
-                    entities=block_ents,
-                )
-            )
-
+        blocks, _blocking_metrics = blocking_pipeline.run(entities)
         logger.info(f"  Created {len(blocks)} blocks")
 
-        # Phase 3: Match with LLM
-        resolved = _resolve_blocks_with_llm(blocks, cfg)
+        # Phase 3: Match with LLM and merge connected components across overlapping blocks
+        resolved = _resolve_blocks_with_llm(entities, blocks, cfg)
 
         # Compute iteration metrics
         reduction = len(entities) - len(resolved)
@@ -448,13 +445,20 @@ def run_pipeline(
     return summary
 
 
-def _resolve_blocks_with_llm(blocks: list[EntityBlock], cfg: ERConfig) -> list[Entity]:
-    """Resolve entity blocks via LLM and return resolved entities.
+def _resolve_blocks_with_llm(
+    entities: list[Entity], blocks: list[EntityBlock], cfg: ERConfig
+) -> list[Entity]:
+    """Resolve entity blocks via LLM and merge connected components.
 
-    Fires up to cfg.max_concurrent LLM calls simultaneously.
+    Fires up to cfg.max_concurrent LLM calls simultaneously, then collapses
+    the union of predicted pairs across overlapping blocks so identifier
+    conservation holds when ``k_clusters > 1`` or ``union`` blocking places
+    one entity in multiple blocks.
 
     Parameters
     ----------
+    entities : list[Entity]
+        Input entities for this iteration
     blocks : list[EntityBlock]
         Blocks to process
     cfg : ERConfig
@@ -476,11 +480,8 @@ def _resolve_blocks_with_llm(blocks: list[EntityBlock], cfg: ERConfig) -> list[E
         max_concurrent=cfg.max_concurrent,
     )
     resolutions = asyncio.run(matcher.resolve_blocks(blocks, limit=cfg.limit))
-
-    resolved: list[Entity] = []
-    for r in resolutions:
-        resolved.extend(r.resolved_entities)
-    return resolved
+    outcome = collect_pairs(resolutions)
+    return merge_matched_entities(entities, outcome.predicted_pairs)
 
 
 def _write_output(entities: list[Entity], output_path: str) -> None:

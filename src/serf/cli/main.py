@@ -363,6 +363,18 @@ def analyze(input_path: str, output_path: str | None, model: str | None) -> None
 )
 @click.option("--target-block-size", type=int, default=30, help="Target entities per block")
 @click.option("--max-block-size", type=int, default=100, help="Maximum entities per block")
+@click.option(
+    "--blocking-strategy",
+    type=click.Choice(["name", "normalized", "json", "union", "rich"], case_sensitive=False),
+    default=None,
+    help="Text view or multi-view strategy for semantic blocking",
+)
+@click.option(
+    "--k-clusters",
+    type=int,
+    default=None,
+    help="Nearest FAISS centroids assigned to each entity",
+)
 def block(
     input_path: str,
     output_path: str,
@@ -370,6 +382,8 @@ def block(
     method: str,
     target_block_size: int,
     max_block_size: int,
+    blocking_strategy: str | None,
+    k_clusters: int | None,
 ) -> None:
     """Perform semantic blocking on input data."""
     import pandas as pd
@@ -387,6 +401,8 @@ def block(
         target_block_size=target_block_size,
         max_block_size=max_block_size,
         iteration=iteration,
+        blocking_strategy=blocking_strategy,
+        k_clusters=k_clusters,
     )
     blocks, metrics = pipeline.run(entities)
 
@@ -855,12 +871,21 @@ def profile_benchmark_command(
 )
 @click.option(
     "--blocking-strategy",
-    type=click.Choice(["name", "json", "union", "both", "all"], case_sensitive=False),
-    default="name",
-    help=(
-        "Embed the name alone, every field as JSON, the union of both blockings,"
-        " or score name and json separately (both) or all three (all)"
+    type=click.Choice(
+        ["name", "normalized", "json", "union", "rich", "both", "all"], case_sensitive=False
     ),
+    default="all",
+    help=(
+        "Blocking strategy to score: bare name, Slavic-normalized name, full JSON, "
+        "union of normalized name and JSON, rich union with exact identifiers, "
+        "name and json separately (both), or every strategy (all)"
+    ),
+)
+@click.option(
+    "--k-clusters",
+    type=int,
+    default=None,
+    help="Nearest FAISS centroids assigned to each entity",
 )
 @click.option(
     "--sample",
@@ -891,6 +916,7 @@ def blocking_sweep(
     prompt: str | None,
     candidate_set: str,
     blocking_strategy: str,
+    k_clusters: int | None,
     trust_remote_code: bool,
     sample: int,
     seed: int,
@@ -935,7 +961,7 @@ def blocking_sweep(
     targets = list(datasets) if datasets else BENCHMARK_DATASETS
     strategies = {
         "both": ["name", "json"],
-        "all": ["name", "json", "union"],
+        "all": ["name", "normalized", "json", "union", "rich"],
     }.get(blocking_strategy.lower(), [blocking_strategy.lower()])
 
     results = []
@@ -951,6 +977,7 @@ def blocking_sweep(
                 max_block_size=max_block_size,
                 rounds=rounds,
                 strategy=strategy,
+                k_clusters=k_clusters,
             ):
                 results.append(result.as_dict())
                 label = result.model.split("/")[-1] + (" +prefix" if result.prompt else "")
@@ -962,9 +989,12 @@ def blocking_sweep(
                     else ""
                 )
                 click.echo(
-                    f"  [{strategy}] {label:>34}{round_note}"
+                    f"  [{strategy:>10}] {label:>34}{round_note}"
+                    f"  k={result.k_clusters}"
                     f"  recall {result.blocking_recall:.4f}"
                     f"  ({result.co_blocked}/{result.gold_pairs}){cumulative}"
+                    f"  RR {result.reduction_ratio:.4f}"
+                    f"  BF1 {result.blocking_f1:.4f}"
                     f"  {result.blocks} blocks"
                     f"  {result.blocked_pairs} pairs  {result.elapsed_seconds:.0f}s"
                 )
@@ -1006,8 +1036,8 @@ def blocking_sweep(
 )
 @click.option(
     "--strategy",
-    type=click.Choice(["name", "json", "union"], case_sensitive=False),
-    default="name",
+    type=click.Choice(["name", "normalized", "json", "union", "rich"], case_sensitive=False),
+    default="union",
     help="Blocking strategy to read from the sweep",
 )
 def mteb_rank(
@@ -1281,12 +1311,15 @@ def prompts(
 )
 @click.option(
     "--blocking-strategy",
-    type=click.Choice(["name", "json", "union"], case_sensitive=False),
+    type=click.Choice(["name", "normalized", "json", "union", "rich"], case_sensitive=False),
     default=None,
-    help=(
-        "Embed the name alone, every field as JSON with field names inline,"
-        " or block on both and keep the blocks from each"
-    ),
+    help="Text view or multi-view strategy for semantic blocking",
+)
+@click.option(
+    "--k-clusters",
+    type=int,
+    default=None,
+    help="Nearest FAISS centroids assigned to each entity",
 )
 def train(
     dataset: tuple[str, ...],
@@ -1309,6 +1342,7 @@ def train(
     score_holdout: bool,
     blocking_model: str | None,
     blocking_strategy: str | None,
+    k_clusters: int | None,
 ) -> None:
     """Train a benchmark dataset's matching prompt with GEPA.
 
@@ -1376,6 +1410,7 @@ def train(
             score_holdout=score_holdout,
             blocking_model=blocking_model,
             blocking_strategy=blocking_strategy,
+            k_clusters=k_clusters,
         )
         results.append(result)
         click.echo(f"  Signature: {result.signature_name}")
@@ -1786,12 +1821,15 @@ def optimize(
 )
 @click.option(
     "--blocking-strategy",
-    type=click.Choice(["name", "json", "union"], case_sensitive=False),
+    type=click.Choice(["name", "normalized", "json", "union", "rich"], case_sensitive=False),
     default=None,
-    help=(
-        "Embed the name alone, every field as JSON with field names inline,"
-        " or block on both and keep the blocks from each"
-    ),
+    help="Text view or multi-view strategy for semantic blocking",
+)
+@click.option(
+    "--k-clusters",
+    type=int,
+    default=None,
+    help="Nearest FAISS centroids assigned to each entity",
 )
 @click.option(
     "--blocking-model",
@@ -1818,6 +1856,7 @@ def benchmark(
     sample_records: int | None,
     seed: int | None,
     blocking_strategy: str | None,
+    k_clusters: int | None,
     blocking_model: str | None,
     trained_prompts: bool,
 ) -> None:
@@ -1843,12 +1882,15 @@ def benchmark(
     model = model or serf_config.get("models.llm")
     embedding_model = str(blocking_model or serf_config.get("models.embedding"))
     embedding_prompt = str(serf_config.get("models.embedding_prompt", ""))
-    strategy = (blocking_strategy or str(serf_config.get("er.blocking.strategy", "name"))).lower()
+    strategy = (blocking_strategy or str(serf_config.get("er.blocking.strategy", "union"))).lower()
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(serf_config.get("er.blocking.k_clusters", 3))
+    )
 
     click.echo(f"Running benchmark: {dataset}")
     click.echo(f"  Model: {model}")
     click.echo(f"  Signature mode: {signature_mode}")
-    click.echo(f"  Embedding: {embedding_model} ({strategy} blocking)")
+    click.echo(f"  Embedding: {embedding_model} ({strategy} blocking, k={resolved_k})")
     if trained_prompts:
         from serf.dspy.trained import trained_program_path
 
@@ -1962,6 +2004,7 @@ def benchmark(
             embedding_model=embedding_model,
             embedding_prompt=embedding_prompt,
             blocking_strategy=strategy,
+            k_clusters=resolved_k,
             trained_prompts=trained_prompts,
         )
         all_predicted_pairs.update(
@@ -2208,10 +2251,29 @@ def benchmark_all(
     help="Ratio of negative pairs to positive pairs",
 )
 @click.option(
+    "--hard-negative-ratio",
+    type=float,
+    default=0.5,
+    help="Share of training negatives mined from highest-similarity non-matches",
+)
+@click.option(
+    "--include-aliases/--no-include-aliases",
+    default=True,
+    help="Augment positive training pairs using entity aliases when present",
+)
+@click.option(
     "--strategy",
-    type=click.Choice(["name", "json", "combined"], case_sensitive=False),
-    default="name",
-    help="Entity text rendering: name, json, or combined",
+    type=click.Choice(
+        ["name", "normalized", "json", "combined", "union", "rich"], case_sensitive=False
+    ),
+    default=None,
+    help="Entity text rendering and holdout blocking evaluation strategy",
+)
+@click.option(
+    "--k-clusters",
+    type=int,
+    default=None,
+    help="Nearest FAISS centroids assigned to each entity during holdout blocking evaluation",
 )
 @click.option(
     "--seed",
@@ -2247,7 +2309,10 @@ def fine_tune(
     margin: float,
     loss_type: str,
     negative_ratio: float,
-    strategy: str,
+    hard_negative_ratio: float,
+    include_aliases: bool,
+    strategy: str | None,
+    k_clusters: int | None,
     seed: int,
     train_records: int | None,
     val_records: int | None,
@@ -2262,11 +2327,18 @@ def fine_tune(
     from serf.embedding.fine_tune import run_fine_tune
 
     base_model = model_name or str(serf_config.get("models.embedding", "BAAI/bge-small-en-v1.5"))
+    resolved_strategy = (strategy or str(serf_config.get("er.blocking.strategy", "union"))).lower()
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(serf_config.get("er.blocking.k_clusters", 3))
+    )
     click.echo(f"Fine-tuning embedding model on {dataset}:")
     click.echo(f"  Base model: {base_model}")
     click.echo(f"  Loss: {loss_type}")
     click.echo(f"  Epochs: {epochs}, Batch size: {batch_size}, Learning rate: {learning_rate}")
-    click.echo(f"  Negative ratio: {negative_ratio}, Strategy: {strategy}, Margin: {margin}")
+    click.echo(
+        f"  Negative ratio: {negative_ratio} (hard={hard_negative_ratio}), "
+        f"Aliases: {include_aliases}, Strategy: {resolved_strategy}, k={resolved_k}, Margin: {margin}"
+    )
 
     result = run_fine_tune(
         dataset_name=dataset,
@@ -2278,7 +2350,10 @@ def fine_tune(
         margin=margin,
         loss_type=loss_type,
         negative_ratio=negative_ratio,
-        strategy=strategy,
+        hard_negative_ratio=hard_negative_ratio,
+        include_aliases=include_aliases,
+        strategy=resolved_strategy,
+        k_clusters=resolved_k,
         seed=seed,
         train_records=train_records,
         val_records=val_records,
@@ -2345,6 +2420,7 @@ def _benchmark_llm_matching(
     embedding_model: str | None = None,
     embedding_prompt: str | None = None,
     blocking_strategy: str | None = None,
+    k_clusters: int | None = None,
     trained_prompts: bool = False,
 ) -> tuple[set[tuple[int, int]], list[Any]]:
     """Run LLM-based matching for benchmarks.
@@ -2402,9 +2478,11 @@ def _benchmark_llm_matching(
         auto_scale=auto_scale,
         embedding_prompt=embedding_prompt,
         blocking_strategy=blocking_strategy,
+        k_clusters=k_clusters,
     )
     click.echo(
-        f"\n  Blocking (target={target_block_size}, max={max_block}, "
+        f"\n  Blocking (strategy={pipeline.blocking_strategy}, k={pipeline.k_clusters}, "
+        f"target={target_block_size}, max={max_block}, "
         f"iteration={iteration}, auto_scale={auto_scale})..."
     )
     blocks, blocking_metrics = pipeline.run(all_entities)

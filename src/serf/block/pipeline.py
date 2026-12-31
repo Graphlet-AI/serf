@@ -8,12 +8,84 @@ to avoid memory conflicts (MPS/FAISS segfault) on macOS. This is
 the pattern proven in the Abzu production system.
 """
 
+from serf.block.normalize import extract_blocking_identifiers, normalize_for_blocking
 from serf.block.subprocess_embed import cluster_in_subprocess, embed_in_subprocess
 from serf.config import config
 from serf.dspy.types import BlockingMetrics, Entity, EntityBlock
 from serf.logs import get_logger
 
 logger = get_logger(__name__)
+
+BLOCKING_STRATEGIES = ("name", "normalized", "json", "union", "rich")
+
+
+def exact_identifier_blocks(
+    entities: list[Entity],
+    existing_blocks: list[EntityBlock],
+    max_block_size: int = 100,
+) -> list[EntityBlock]:
+    """Build non-redundant blocks for entities sharing high-specificity identifiers.
+
+    Adds tiny blocks for records that share an exact registration or tax
+    identifier (such as INN, OGRN, LEI, or EIN) only when at least one pair in
+    the group is not already co-blocked by semantic clustering.
+
+    Parameters
+    ----------
+    entities : list[Entity]
+        Entities to inspect for shared identifiers
+    existing_blocks : list[EntityBlock]
+        Blocks already produced by semantic clustering
+    max_block_size : int
+        Skip overly generic tokens matching more than this many entities
+
+    Returns
+    -------
+    list[EntityBlock]
+        Additional non-redundant identifier blocks
+    """
+    covered_pairs: set[int] = set()
+    for block in existing_blocks:
+        ids = sorted(int(entity.id) for entity in block.entities)
+        for index, left in enumerate(ids):
+            for right in ids[index + 1 :]:
+                covered_pairs.add((left << 32) | right)
+
+    by_token: dict[str, dict[int, Entity]] = {}
+    for entity in entities:
+        for token in extract_blocking_identifiers(entity.attributes):
+            by_token.setdefault(token, {})[entity.id] = entity
+
+    id_blocks: list[EntityBlock] = []
+    seen_groups: set[frozenset[int]] = set()
+    for token, group_map in sorted(by_token.items()):
+        if not (2 <= len(group_map) <= max_block_size):
+            continue
+        group_ids = sorted(group_map)
+        group_key = frozenset(group_ids)
+        if group_key in seen_groups:
+            continue
+        has_uncovered_pair = any(
+            ((left << 32) | right) not in covered_pairs
+            for index, left in enumerate(group_ids)
+            for right in group_ids[index + 1 :]
+        )
+        if not has_uncovered_pair:
+            continue
+        seen_groups.add(group_key)
+        for index, left in enumerate(group_ids):
+            for right in group_ids[index + 1 :]:
+                covered_pairs.add((left << 32) | right)
+        members = [group_map[eid] for eid in group_ids]
+        id_blocks.append(
+            EntityBlock(
+                block_key=f"id_{token}",
+                block_key_type="identifier",
+                block_size=len(members),
+                entities=members,
+            )
+        )
+    return id_blocks
 
 
 def split_oversized_block(block: EntityBlock, max_block_size: int) -> list[EntityBlock]:
@@ -102,10 +174,15 @@ class SemanticBlockingPipeline:
         Execute the modelling code shipped in the model repository, which some
         architectures require. Defaults to config.
     blocking_strategy : str | None
-        ``"name"`` embeds the name alone, ``"json"`` embeds every field as a
-        JSON object with the field names inline, and ``"union"`` runs both and
-        keeps the blocks from each, so a pair only has to be caught once by
-        either view. Defaults to config.
+        ``"name"`` embeds the raw name alone, ``"normalized"`` strips Russian
+        and Ukrainian corporate legal forms and transliterates East-Slavic
+        Cyrillic to unified Latin, ``"json"`` embeds every field as a JSON
+        object with field names inline, ``"union"`` runs both normalized name
+        and JSON views, and ``"rich"`` adds non-redundant exact identifier
+        blocks to the union. Defaults to config.
+    k_clusters : int | None
+        Number of nearest FAISS centroids each entity is assigned to. Defaults
+        to config ``er.blocking.k_clusters``.
     """
 
     def __init__(
@@ -119,6 +196,7 @@ class SemanticBlockingPipeline:
         embedding_prompt: str | None = None,
         embedding_trust_remote_code: bool | None = None,
         blocking_strategy: str | None = None,
+        k_clusters: int | None = None,
     ) -> None:
         if model_name is None:
             model_name = config.get("models.embedding")
@@ -131,9 +209,19 @@ class SemanticBlockingPipeline:
         self.model_name = model_name
         self.embedding_prompt = embedding_prompt
         self.embedding_trust_remote_code = embedding_trust_remote_code
-        self.blocking_strategy = blocking_strategy or str(
-            config.get("er.blocking.strategy", "name")
+        self.blocking_strategy = (
+            blocking_strategy or str(config.get("er.blocking.strategy", "union"))
+        ).lower()
+        if self.blocking_strategy not in BLOCKING_STRATEGIES:
+            raise ValueError(
+                f"Unknown blocking strategy: {self.blocking_strategy!r}. "
+                f"Available: {BLOCKING_STRATEGIES}"
+            )
+        self.k_clusters = (
+            k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
         )
+        if self.k_clusters < 1:
+            raise ValueError(f"k_clusters must be >= 1, got {self.k_clusters}")
         self.target_block_size = target_block_size
         self.max_block_size = max_block_size
         self.iteration = iteration
@@ -148,7 +236,7 @@ class SemanticBlockingPipeline:
         entities : list[Entity]
             Entities to render
         strategy : str
-            ``"name"`` or ``"json"``
+            ``"name"``, ``"normalized"``, or ``"json"``
 
         Returns
         -------
@@ -157,6 +245,10 @@ class SemanticBlockingPipeline:
         """
         if strategy == "json":
             return [e.json_for_embedding() for e in entities]
+        if strategy == "normalized":
+            return [
+                normalize_for_blocking(e.text_for_embedding(self.blocking_fields)) for e in entities
+            ]
         return [e.text_for_embedding(self.blocking_fields) for e in entities]
 
     def _blocks_for(
@@ -173,7 +265,7 @@ class SemanticBlockingPipeline:
         entities : list[Entity]
             Entities to block
         strategy : str
-            ``"name"`` or ``"json"``
+            ``"name"``, ``"normalized"``, or ``"json"``
         target_block_size : int
             Target entities per block
         key_prefix : str
@@ -193,7 +285,10 @@ class SemanticBlockingPipeline:
             trust_remote_code=self.embedding_trust_remote_code,
         )
         assignments = cluster_in_subprocess(
-            embeddings, [str(e.id) for e in entities], target_block_size=target_block_size
+            embeddings,
+            [str(e.id) for e in entities],
+            target_block_size=target_block_size,
+            k_clusters=self.k_clusters,
         )
 
         blocks: list[EntityBlock] = []
@@ -226,23 +321,33 @@ class SemanticBlockingPipeline:
         if not entities:
             return [], BlockingMetrics()
 
-        logger.info(f"Blocking {len(entities)} entities")
+        logger.info(
+            f"Blocking {len(entities)} entities "
+            f"(strategy={self.blocking_strategy}, k={self.k_clusters})"
+        )
 
         effective_target = self.target_block_size
         if self.auto_scale and self.iteration > 1:
             effective_target = max(10, self.target_block_size // self.iteration)
 
-        views = ("name", "json") if self.blocking_strategy == "union" else (self.blocking_strategy,)
+        view_specs: list[tuple[str, str]]
+        if self.blocking_strategy in ("union", "rich"):
+            view_specs = [("normalized", "name_"), ("json", "json_")]
+        else:
+            view_specs = [(self.blocking_strategy, "")]
+
         blocks: list[EntityBlock] = []
-        for view in views:
+        for view, key_prefix in view_specs:
             blocks.extend(
                 self._blocks_for(
                     entities,
                     strategy=view,
                     target_block_size=effective_target,
-                    key_prefix=f"{view}_" if len(views) > 1 else "",
+                    key_prefix=key_prefix,
                 )
             )
+        if self.blocking_strategy == "rich":
+            blocks.extend(exact_identifier_blocks(entities, blocks, self.max_block_size))
 
         block_sizes = [b.block_size for b in blocks]
         total_entities = sum(block_sizes)

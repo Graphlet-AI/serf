@@ -1,12 +1,15 @@
 """Tests for entity name normalization."""
 
 from serf.block.normalize import (
+    extract_blocking_identifiers,
     get_acronyms,
     get_basename,
     get_corporate_ending,
     get_multilingual_stop_words,
+    normalize_for_blocking,
     normalize_name,
     remove_domain_suffix,
+    transliterate_cyrillic,
 )
 
 
@@ -102,3 +105,60 @@ def test_remove_domain_suffix_none() -> None:
 def test_remove_domain_suffix_ai() -> None:
     """Test removing .ai suffix."""
     assert remove_domain_suffix("graphlet.ai") == "graphlet"
+
+
+def test_normalize_for_blocking_aligns_ukrainian_and_russian_llcs() -> None:
+    """Ukrainian and Russian LLC prefixes collapse to identical Latin core names."""
+    ua = 'Товариство з обмеженою відповідальністю "СКС"'
+    ru = 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "СКС"'
+    assert normalize_for_blocking(ua) == "sks"
+    assert normalize_for_blocking(ru) == "sks"
+
+    ua_geo = 'Товариство з обмеженою відповідальністю "Геодар"'
+    ru_geo = 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ГЕОДАР"'
+    assert normalize_for_blocking(ua_geo) == normalize_for_blocking(ru_geo) == "geodar"
+
+    ua_mos = 'Товариство з обмеженою відповідальністю "Мослєгєнда"'
+    ru_mos = 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "МОСЛЕГЕНДА"'
+    assert normalize_for_blocking(ua_mos) == normalize_for_blocking(ru_mos) == "moslegenda"
+
+
+def test_normalize_for_blocking_aligns_jsc_and_cross_script_firms() -> None:
+    """JSC prefixes and Cyrillic-to-Latin firm pairs normalize to matching strings."""
+    ua_jsc = 'Акціонерне товариство "РосБізнесКонсалтинг"'
+    ru_jsc = 'АКЦИОНЕРНОЕ ОБЩЕСТВО "РОСБИЗНЕСКОНСАЛТИНГ"'
+    assert normalize_for_blocking(ua_jsc) == normalize_for_blocking(ru_jsc) == "rosbizneskonsalting"
+
+    ru_cyr = 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ТПЗ-РОНДОЛЬ"'
+    ru_lat = "TPZ-Rondol OOO"
+    assert normalize_for_blocking(ru_cyr) == "tpz-rondol"
+    assert normalize_for_blocking(ru_lat).lower() == "tpz-rondol"
+
+
+def test_normalize_for_blocking_leaves_non_slavic_english_untouched() -> None:
+    """Non-Slavic English titles (such as software products) are not altered."""
+    assert (
+        normalize_for_blocking("microsoft onenote 2007 ( pc )") == "microsoft onenote 2007 ( pc )"
+    )
+    assert normalize_for_blocking("vegas 6 for pc") == "vegas 6 for pc"
+    assert normalize_for_blocking("Apple Inc.") == "Apple Inc."
+
+
+def test_transliterate_cyrillic_folds_ukrainian_and_russian() -> None:
+    """Ukrainian and Russian orthographic variants fold into shared Latin."""
+    assert transliterate_cyrillic("Кіраса") == transliterate_cyrillic("Кираса") == "kirasa"
+    assert transliterate_cyrillic("Hello World") == "Hello World"
+
+
+def test_extract_blocking_identifiers() -> None:
+    """High-specificity registration/tax IDs are normalized and extracted."""
+    attrs: dict[str, object] = {
+        "l_identifiers": "7714416857; 5177746100142; N/A",
+        "r_lei": "549300-837K",
+        "l_name": "Test Corp",
+    }
+    tokens = extract_blocking_identifiers(attrs)
+    assert "7714416857" in tokens
+    assert "5177746100142" in tokens
+    assert "549300837k" in tokens
+    assert "na" not in tokens

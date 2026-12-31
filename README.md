@@ -247,8 +247,11 @@ serf benchmark --dataset dblp-acm --output data/results/
 # Run benchmark with multi-iteration re-blocking (default is 3 iterations)
 serf benchmark --dataset dblp-acm --max-iterations 3
 
-# Benchmark with union blocking (name + JSON representation for high product recall)
-serf benchmark --dataset amazon-google --blocking-strategy union
+# Benchmark with union blocking (default: Slavic-normalized name + JSON, k=3 centroids)
+serf benchmark --dataset amazon-google --blocking-strategy union --k-clusters 3
+
+# Benchmark with rich blocking (union + non-redundant exact INN/OGRN/LEI/EIN identifier blocks)
+serf benchmark --dataset opensanctions-pairs --blocking-strategy rich --k-clusters 3
 
 # Profile dataset attributes and match discriminativeness with Spark SQL
 serf profile-benchmark --dataset abt-buy --output data/abt_buy_profile.md
@@ -277,14 +280,15 @@ serf benchmark --dataset dblp-acm --signature-mode per-dataset \
 Evaluate and compare embedding models purely on candidate blocking recall without spending LLM tokens, or fine-tune embedding representations using contrastive learning:
 
 ```bash
-# Sweep default candidate embeddings on blocking recall
-serf blocking-sweep --dataset dblp-acm --output data/blocking_sweep.json
+# Sweep candidate embeddings across all blocking strategies (name, normalized, json, union, rich) with k=3
+serf blocking-sweep --dataset dblp-acm --blocking-strategy all --k-clusters 3 --output data/blocking_sweep.json
 
 # Rank candidate embeddings against published MTEB benchmark categories
 serf mteb-rank --candidate-set all --sweep data/blocking_sweep.json
 
-# Contrastive embedding fine-tuning on labeled benchmark datasets (representation learning)
+# Contrastive embedding fine-tuning with hard-negative mining and alias augmentation
 serf fine-tune dblp-acm --model BAAI/bge-small-en-v1.5 --epochs 2 --batch-size 32 \
+  --strategy union --hard-negative-ratio 0.5 --include-aliases --k-clusters 3 \
   --output-dir data/models/fine-tuned-dblp-acm-bge-small-contrastive --seed 42
 ```
 

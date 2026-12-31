@@ -724,4 +724,15 @@ Invalid argument` if pointed at `/cursor/stores/self/`. Keep `data/models` and `
   registering `gemini/gemini-helium` in `litellm.model_cost` with
   `"supports_xhigh_reasoning_effort": True` routes requests through `litellm.completion` with
   `thinkingConfig: {"thinkingLevel": "xhigh", "includeThoughts": True}`.
+- **Scale `nlist` by `k_clusters` in multi-centroid FAISS blocking.** Assigning each record to `k=3`
+  nearest centroids without scaling `nlist` (`(n * k) // target_block_size`) triples average block
+  size, triggers arbitrary `max_block_size` slicing, and inflates candidate pairs by 43%. Scaling
+  `nlist` keeps average block size near `target_block_size` (`~28–29`) and lifts 7-dataset mean
+  `BF1` by `+0.0531` while reaching `0.9941` mean Round-1 holdout recall (`union`, `k=3`).
+- **Keep Slavic legal-form normalization scoped to Cyrillic and Slavic prefixes.** Applying
+  `cleanco.basename` broadly to English titles strips `"pc"` from software products (`amazon-google`).
+  Stripping only Russian/Ukrainian spelled-out and abbreviated legal forms plus unified East-Slavic
+  Cyrillic-to-Latin transliteration raises `opensanctions-pairs` holdout Cyrillic firm recall from
+  `10/20` (`50%`) to `17/20` (`85%`) at `k=1` and `20/20` (`100%`) under `union` at `k=3` with zero
+  regression on English datasets.
 

@@ -4,12 +4,11 @@ Uses FAISS IndexIVFFlat to cluster entity embeddings into blocks
 for efficient pairwise comparison.
 """
 
-import math
-
 import faiss
 import numpy as np
 from numpy.typing import NDArray
 
+from serf.config import config
 from serf.logs import get_logger
 
 logger = get_logger(__name__)
@@ -28,6 +27,9 @@ class FAISSBlocker:
         Current ER iteration (used for auto-scaling)
     auto_scale : bool
         Whether to auto-scale target_block_size by iteration
+    k_clusters : int | None
+        Number of nearest centroids each entity is assigned to. Defaults to
+        config ``er.blocking.k_clusters``.
     """
 
     def __init__(
@@ -36,11 +38,17 @@ class FAISSBlocker:
         max_distance: float | None = None,
         iteration: int = 1,
         auto_scale: bool = True,
+        k_clusters: int | None = None,
     ) -> None:
         self.target_block_size = target_block_size
         self.max_distance = max_distance
         self.iteration = iteration
         self.auto_scale = auto_scale
+        self.k_clusters = (
+            k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+        )
+        if self.k_clusters < 1:
+            raise ValueError(f"k_clusters must be >= 1, got {self.k_clusters}")
 
         # Auto-scale: tighter clusters in later rounds
         if auto_scale and iteration > 1:
@@ -50,7 +58,8 @@ class FAISSBlocker:
 
         logger.info(
             f"FAISSBlocker: target={target_block_size}, "
-            f"effective={self.effective_target}, iteration={iteration}"
+            f"effective={self.effective_target}, k_clusters={self.k_clusters}, "
+            f"iteration={iteration}"
         )
 
     def block(
@@ -82,12 +91,13 @@ class FAISSBlocker:
             # Everything fits in one block
             return {"block_0": list(ids)}
 
-        # Calculate number of clusters
-        nlist = max(1, n // self.effective_target)
-        nlist = min(nlist, int(math.sqrt(n)))
-        nlist = max(1, nlist)
+        # Scale nlist by k_clusters so average block size stays near
+        # effective_target when each record is placed into k nearest clusters.
+        nlist = max(1, (n * self.k_clusters) // self.effective_target)
+        nlist = min(nlist, n)
+        effective_k = min(self.k_clusters, nlist)
 
-        logger.info(f"FAISS: n={n}, dim={dim}, nlist={nlist}")
+        logger.info(f"FAISS: n={n}, dim={dim}, nlist={nlist}, k={effective_k}")
 
         # Normalize embeddings for inner product
         faiss.normalize_L2(embeddings)
@@ -101,22 +111,24 @@ class FAISSBlocker:
         index.train(embeddings)  # type: ignore[call-arg]
         index.add(embeddings)  # type: ignore[call-arg]
 
-        # Assign each vector to its nearest centroid
-        _, assignments = index.quantizer.search(embeddings, 1)
+        # Assign each vector to its k nearest centroids
+        _, assignments = index.quantizer.search(embeddings, effective_k)
 
         # Build blocks from assignments
         blocks: dict[str, list[str]] = {}
-        for i, cluster_id in enumerate(assignments.flatten()):
-            block_key = f"block_{int(cluster_id)}"
-            if block_key not in blocks:
-                blocks[block_key] = []
-            blocks[block_key].append(ids[i])
+        for i, cluster_row in enumerate(assignments):
+            for cluster_id in cluster_row:
+                block_key = f"block_{int(cluster_id)}"
+                if block_key not in blocks:
+                    blocks[block_key] = []
+                blocks[block_key].append(ids[i])
 
+        total_members = sum(len(v) for v in blocks.values())
         logger.info(
-            f"Created {len(blocks)} blocks, "
+            f"Created {len(blocks)} blocks (k={effective_k}), "
             f"sizes: min={min(len(v) for v in blocks.values())}, "
             f"max={max(len(v) for v in blocks.values())}, "
-            f"avg={n / len(blocks):.1f}"
+            f"avg={total_members / len(blocks):.1f}"
         )
 
         return blocks

@@ -73,13 +73,19 @@ er:
 
   blocking:
     method: semantic
-    # What text gets embedded. "name" uses the name or title alone, which keeps
-    # clusters tight. "json" uses every field as a JSON object with the field
-    # names inline, which helps where names alone are ambiguous. "union" blocks
-    # twice, once each way, and keeps the blocks from both, so a pair only has
-    # to be caught by one view. The union roughly doubles the pairs the matcher
-    # is asked to judge, which is why it is not the default.
-    strategy: name
+    # What text gets embedded. "name" uses the bare name or title alone.
+    # "normalized" strips Russian and Ukrainian corporate legal-form prefixes
+    # and transliterates East-Slavic Cyrillic to unified Latin while leaving
+    # non-Slavic Latin text intact. "json" uses every field as a JSON object
+    # with the field names inline. "union" blocks on both normalized name and
+    # JSON and keeps the blocks from both. "rich" adds non-redundant exact
+    # high-specificity identifier blocks (INN, OGRN, LEI, EIN) to the union.
+    strategy: union
+    # Nearest FAISS centroids each entity is assigned to. Setting k_clusters=3
+    # puts each entity in its three nearest Voronoi cells and scales nlist by
+    # k_clusters so average block size stays near target_block_size while
+    # recovering boundary-split pairs.
+    k_clusters: 3
     target_block_size: 30
     max_block_size: 100
     min_block_size: 2

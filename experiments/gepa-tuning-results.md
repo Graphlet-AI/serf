@@ -18,7 +18,30 @@ prompt is actually better on records nothing in the run was allowed to see.
 
 ## Results
 
-### Gemini Helium teacher (`models.teacher_reasoning_effort: "xhigh"`)
+### Gemini Helium teacher (`models.teacher_reasoning_effort: "xhigh"`) with `union` blocking and `k_clusters=3`
+
+Trained with the shipped default pipeline (`models.embedding: BAAI/bge-small-en-v1.5`,
+`er.blocking.strategy: union` (`normalized` Slavic-aware name + `json`), `er.blocking.k_clusters: 3`
+with `nlist` scaled by `k_clusters`, `models.student: openai/gpt-oss-120b-maas`,
+`models.teacher: gemini/gemini-helium`, `seed=42`). Multi-view `union` + `k=3` blocking yields
+`1,405` usable disjoint holdout blocks across the seven datasets (5.9x the `239` blocks under
+`name, k=1`), reducing holdout variance while keeping validation capped at `35` blocks.
+
+| Dataset (`union`, `k=3`, 35-val)           | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
+| ------------------------------------------ | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
+| dblp-acm (`--max-metric-calls 320`)        |      526 |     35 |        217 | 0.9924 → 0.9993        | 0.9889 → 0.9884            |      -0.0005 |
+| abt-buy (`--max-metric-calls 320`)         |      137 |     35 |        152 | 0.9036 → 0.9277        | 0.9035 → 0.9443            |  **+0.0408** |
+| amazon-google (`--max-metric-calls 480`)   |      336 |     35 |        201 | 0.8430 → 0.8430        | 0.8476 → 0.8476            |       0.0000 |
+| walmart-amazon (`--max-metric-calls 320`)  |      750 |     35 |        200 | 0.9379 → 0.9689        | 0.9049 → 0.9183            |  **+0.0135** |
+| dblp-scholar (`--max-metric-calls 320`)    |      519 |     35 |        204 | 0.6623 → 0.7048        | 0.6754 → 0.7109            |  **+0.0355** |
+| opensanctions-pairs (`--max-metric-calls 320`) |  544 |     35 |        216 | 0.9672 → 0.9713        | 0.9795 → 0.9829            |  **+0.0034** |
+| usorg-bench (`--max-metric-calls 320`)¹    |     1058 |     35 |        215 | 0.9065 → 0.9572        | 0.9129 → 0.9470            |  **+0.0342** |
+| **5-dataset mean (`union`, `k=3`)**        |          |        |      `974` | **0.8678 → 0.8888**    | **0.8640 → 0.8819**        |  **+0.0179** |
+| **7-dataset mean (`union`, `k=3`)**        |          |        |    `1,405` | **0.8876 → 0.9103**    | **0.8875 → 0.9056**        |  **+0.0181** |
+
+¹ Two of `215` `usorg-bench` holdout blocks hit a 60s Vertex student request timeout and scored `0.0` per Rule 13.
+
+### Previous Gemini Helium teacher (`models.teacher_reasoning_effort: "xhigh"`, `name` blocking, `k_clusters=1`)
 
 | Dataset                                  | Train ex | Val ex | Holdout ex | Val: written → trained | Holdout: written → trained | Holdout gain |
 | ---------------------------------------- | -------: | -----: | ---------: | ---------------------- | -------------------------- | -----------: |
@@ -38,10 +61,12 @@ prompt is actually better on records nothing in the run was allowed to see.
 | ------------------- | --------------------------------------------------------------------- | ---------: | ---------: | ---------: | -------------: |
 | opensanctions-pairs | Baseline (`bge-small-en-v1.5` + untrained signature)                  |     0.9953 |     0.9239 |     0.9583 | 425 / 2 / 460  |
 | opensanctions-pairs | Contrastive fine-tuned blocker + untrained signature                  | **0.9977** | **0.9304** | **0.9629** | 428 / 1 / 460  |
-| opensanctions-pairs | Contrastive fine-tuned blocker + GEPA-trained signature (`--trained-prompts`) |     0.9881 |     0.9022 |     0.9432 | 415 / 5 / 460  |
-| usorg-bench         | Baseline (`bge-small-en-v1.5` + untrained signature)                  |     0.9759 |     0.7570 |     0.8526 | 243 / 6 / 321  |
-| usorg-bench         | Contrastive fine-tuned blocker + untrained signature                  |     0.9721 |     0.7601 |     0.8531 | 244 / 7 / 321  |
-| usorg-bench         | Contrastive fine-tuned blocker + GEPA-trained signature (`--trained-prompts`) | **0.9919** | **0.7632** | **0.8627** | 245 / 2 / 321  |
+| opensanctions-pairs | Contrastive fine-tuned blocker (`name, k=1`) + GEPA-trained signature (`--trained-prompts`) |     0.9881 |     0.9022 |     0.9432 | 415 / 5 / 460  |
+| opensanctions-pairs | **`union, k=3` (`bge-small-en-v1.5`) + new GEPA-trained signature (`--trained-prompts`)** | **0.9955** | **0.9565** | **0.9756** | **440 / 2 / 460** (442 pred / 442 scored) |
+| usorg-bench         | Baseline (`bge-small-en-v1.5`, `name, k=1` + untrained signature)     |     0.9759 |     0.7570 |     0.8526 | 243 / 6 / 321  |
+| usorg-bench         | Contrastive fine-tuned blocker (`name, k=1`) + untrained signature    |     0.9721 |     0.7601 |     0.8531 | 244 / 7 / 321  |
+| usorg-bench         | Contrastive fine-tuned blocker (`name, k=1`) + GEPA-trained signature (`--trained-prompts`) | **0.9919** |     0.7632 |     0.8627 | 245 / 2 / 321  |
+| usorg-bench         | **`union, k=3` (`bge-small-en-v1.5`) + new GEPA-trained signature (`--trained-prompts`)** |     0.9358 | **0.9533** | **0.9444** | **306 / 21 / 321** (328 pred / 327 scored) |
 
 ### Gemini Helium teacher (`models.teacher_reasoning_effort: "large"`)
 
@@ -626,4 +651,40 @@ Two things follow for the setup rather than for the prompt:
     `/opt/cursor/artifacts/bench_holdout_contrastive_untrained_usorg-bench.log`, and
     `/opt/cursor/artifacts/bench_holdout_contrastive_trained_usorg-bench.log`, state
     `data/gepa_logs/usorg-bench/215125dbfa5c/gepa_state.bin`, program
+    `data/trained_prompts/usorg-bench_gepa.json`.
+- **Gemini Helium (`xhigh`) 7-dataset training run with `union` blocking and `k_clusters=3`**:
+  Trained on branch `cursor/gepa-helium-training-66f9` (`seed=42`,
+  `blocking_model=BAAI/bge-small-en-v1.5`, `blocking_strategy=union`, `k_clusters=3`,
+  `student=openai/gpt-oss-120b-maas`, `teacher=gemini/gemini-helium`,
+  `teacher_reasoning_effort=xhigh`, `--num-threads 8`):
+  - `dblp-acm` (`--max-metric-calls 320`): Log
+    `/opt/cursor/artifacts/gepa_union_k3_train_dblp-acm.log`, state
+    `data/gepa_logs/dblp-acm/9cbff49005ec/gepa_state.bin`, program
+    `data/trained_prompts/dblp-acm_gepa.json`.
+  - `abt-buy` (`--max-metric-calls 320`): Log
+    `/opt/cursor/artifacts/gepa_union_k3_train_abt-buy.log`, state
+    `data/gepa_logs/abt-buy/8fad14774d99/gepa_state.bin`, program
+    `data/trained_prompts/abt-buy_gepa.json`.
+  - `amazon-google` (`--max-metric-calls 480`): Logs
+    `/opt/cursor/artifacts/gepa_union_k3_train_amazon-google.log` and
+    `/opt/cursor/artifacts/gepa_union_k3_train_amazon-google_480.log`, state
+    `data/gepa_logs/amazon-google/81b02d96e670/gepa_state.bin`, program
+    `data/trained_prompts/amazon-google_gepa.json`.
+  - `walmart-amazon` (`--max-metric-calls 320`): Log
+    `/opt/cursor/artifacts/gepa_union_k3_train_walmart-amazon.log`, state
+    `data/gepa_logs/walmart-amazon/8af8eb027306/gepa_state.bin`, program
+    `data/trained_prompts/walmart-amazon_gepa.json`.
+  - `dblp-scholar` (`--max-metric-calls 320`): Log
+    `/opt/cursor/artifacts/gepa_union_k3_train_dblp-scholar.log`, state
+    `data/gepa_logs/dblp-scholar/762deeefe2c7/gepa_state.bin`, program
+    `data/trained_prompts/dblp-scholar_gepa.json`.
+  - `opensanctions-pairs` (`--max-metric-calls 320`): Logs
+    `/opt/cursor/artifacts/gepa_union_k3_train_opensanctions-pairs.log` and
+    `/opt/cursor/artifacts/bench_holdout_union_k3_trained_opensanctions-pairs.log`, state
+    `data/gepa_logs/opensanctions-pairs/e45f55f672fe/gepa_state.bin`, program
+    `data/trained_prompts/opensanctions-pairs_gepa.json`.
+  - `usorg-bench` (`--max-metric-calls 320`): Logs
+    `/opt/cursor/artifacts/gepa_union_k3_train_usorg-bench.log` and
+    `/opt/cursor/artifacts/bench_holdout_union_k3_trained_usorg-bench.log`, state
+    `data/gepa_logs/usorg-bench/931953a60823/gepa_state.bin`, program
     `data/trained_prompts/usorg-bench_gepa.json`.

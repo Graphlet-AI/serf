@@ -470,6 +470,7 @@ def test_each_dataset_and_prompt_gets_its_own_gepa_state_directory() -> None:
     h = run_log_dir(
         "dblp-acm", "instructions A", log_dir="/tmp/logs", teacher_reasoning_effort="large"
     )
+    i = run_log_dir("dblp-acm", "instructions A", log_dir="/tmp/logs", k_clusters=1)
 
     assert a != b, "two datasets must not share state"
     assert a != c, "a rewritten prompt must not resume the old prompt's candidates"
@@ -478,6 +479,7 @@ def test_each_dataset_and_prompt_gets_its_own_gepa_state_directory() -> None:
     assert a != f, "different student models must not share state"
     assert a != g, "different teacher models must not share state"
     assert a != h, "different teacher reasoning efforts must not share state"
+    assert a != i, "different k_clusters values must not share state"
     assert a.startswith("/tmp/logs/dblp-acm/")
 
 

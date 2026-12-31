@@ -460,6 +460,7 @@ def run_log_dir(
     student_model: str | None = None,
     teacher_model: str | None = None,
     teacher_reasoning_effort: str | None = None,
+    k_clusters: int | None = None,
 ) -> str:
     """Return a GEPA state directory unique to this dataset, prompt and splits.
 
@@ -517,7 +518,7 @@ def run_log_dir(
     s_model = student_model or str(config.get("models.student"))
     t_model = teacher_model or str(config.get("models.teacher"))
     t_effort = teacher_reasoning_effort or str(config.get("models.teacher_reasoning_effort", ""))
-    b_k = int(config.get("er.blocking.k_clusters", 3))
+    b_k = k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
     identity = (
         f"{instructions}\n"
         f"{sizes.train_records}/{sizes.val_records}/{sizes.holdout_records}\n"
@@ -758,6 +759,7 @@ def train_dataset(
             sizes=sizes,
             blocking_model=b_model,
             blocking_strategy=b_strategy,
+            k_clusters=b_k,
             student_model=student_model,
             teacher_model=teacher_model,
         ),

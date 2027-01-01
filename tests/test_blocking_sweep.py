@@ -204,3 +204,34 @@ def test_candidate_carries_prompt_and_remote_code_flag() -> None:
     assert plain.label == "bge-small-en-v1.5"
     assert custom.label == "model +prefix"
     assert custom.trust_remote_code is True
+
+
+def test_evaluate_blocking_records_blocking_f1_and_k_clusters() -> None:
+    """Blocking sweep scores harmonic mean of recall and reduction ratio and passes k."""
+    entities = [_entity(1, "a"), _entity(2, "b"), _entity(3, "c")]
+    blocks = [_block([entities[0], entities[1]]), _block([entities[2]])]
+    pipeline = MagicMock()
+    pipeline.run.return_value = (
+        blocks,
+        BlockingMetrics(total_blocks=2, reduction_ratio=0.8, blocked_pairs=1),
+    )
+
+    with patch(
+        "serf.eval.blocking_sweep.SemanticBlockingPipeline", return_value=pipeline
+    ) as mock_pipeline:
+        result = evaluate_blocking(
+            entities=entities,
+            ground_truth={(1, 2)},
+            dataset="test",
+            model_name="test-model",
+            prompt="",
+            target_block_size=30,
+            max_block_size=100,
+            strategy="union",
+            k_clusters=3,
+        )
+
+    assert mock_pipeline.call_args.kwargs["k_clusters"] == 3
+    assert result.k_clusters == 3
+    assert result.strategy == "union"
+    assert abs(result.blocking_f1 - (2 * 1.0 * 0.8 / 1.8)) < 1e-6

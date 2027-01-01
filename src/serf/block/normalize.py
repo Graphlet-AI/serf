@@ -276,3 +276,208 @@ def remove_domain_suffix(name: str) -> str:
         if lower.endswith(suffix):
             return name[: -len(suffix)].strip()
     return name
+
+
+# Spelled-out and abbreviated Russian and Ukrainian corporate legal forms.
+# Longest multi-word phrases come first so partial abbreviations cannot leave
+# fragments behind.
+_CYRILLIC_LEGAL_PATTERNS = (
+    r"\bфедеральное\s+государственное\s+бюджетное\s+"
+    r"(?:образовательное\s+|научное\s+)?учреждение(?:\s+высшего\s+образования)?\b",
+    r"\bфедеральное\s+государственное\s+казенное\s+учреждение\b",
+    r"\bфедеральное\s+государственное\s+унитарное\s+предприятие\b",
+    r"\bфедеральное\s+унитарное\s+предприятие\b",
+    r"\bфедеральное\s+казенное\s+учреждение\b",
+    r"\bгосударственное\s+унитарное\s+дочернее\s+предприятие\b",
+    r"\bгосударственное\s+унитарное\s+предприятие\b",
+    r"\bмуниципальное\s+унитарное\s+предприятие\b",
+    r"\bгосударственное\s+учреждение\b",
+    r"\bобщество\s+с\s+ограниченной\s+ответственностью\b",
+    r"\bтовариство\s+з\s+обмеженою\s+відповідальністю\b",
+    r"\bобщество\s+с\s+дополнительной\s+ответственностью\b",
+    r"\bтовариство\s+з\s+додатковою\s+відповідальністю\b",
+    r"\bпубличное\s+акционерное\s+общество\b",
+    r"\bоткрытое\s+акционерное\s+общество\b",
+    r"\bзакрытое\s+акционерное\s+общество\b",
+    r"\bнепубличное\s+акционерное\s+общество\b",
+    r"\bпублічне\s+акціонерне\s+товариство\b",
+    r"\bвідкрите\s+акціонерне\s+товариство\b",
+    r"\bзакрите\s+акціонерне\s+товариство\b",
+    r"\bприватне\s+акціонерне\s+товариство\b",
+    r"\bакционерное\s+общество\b",
+    r"\bакціонерне\s+товариство\b",
+    r"\bказенное\s+предприятие\b",
+    r"\bказенне\s+підприємство\b",
+    r"\bдержавне\s+підприємство\b",
+    r"\bдержавна\s+установа\b",
+    r"\bприватне\s+підприємство\b",
+    r"\bкомунальне\s+підприємство\b",
+    r"\bавтономная\s+некоммерческая\s+организация\b",
+    r"\bнекоммерческое\s+партнерство\b",
+    r"(?<!\w)(?:ооо|тов|зао|оао|пао|ао|прат|пат|ат|тдв|"
+    r"фгуп|гуп|муп|фгбу|фгбоу|фгку|фку|ано|пп|дп|кп|лтд|лимитед|лімітед)(?!\w)",
+)
+
+_LATIN_SLAVIC_LEGAL_PATTERNS = (
+    r"\bobshchestvo\s+s\s+ogranichennoy\s+otvetstvennostyu\b",
+    r"\btovarystvo\s+z\s+obmezhenoiu\s+vidpovidalnistiu\b",
+    r"\bpublic\s+joint[- ]stock\s+company\b",
+    r"\bopen\s+joint[- ]stock\s+company\b",
+    r"\bclosed\s+joint[- ]stock\s+company\b",
+    r"\bjoint[- ]stock\s+company\b",
+    r"\blimited\s+liability\s+company\b",
+    r"(?<!\w)(?:ooo|tov|zao|oao|pao|prat|pjsc|ojsc|cjsc|jsc|fgup|gup)(?!\w)",
+)
+
+_CYR_LEGAL_RE = re.compile("|".join(_CYRILLIC_LEGAL_PATTERNS), re.IGNORECASE)
+_LATIN_SLAVIC_LEGAL_RE = re.compile("|".join(_LATIN_SLAVIC_LEGAL_PATTERNS), re.IGNORECASE)
+_HAS_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+_QUOTE_RE = re.compile(r"[\"\u00ab\u00bb\u201c\u201d\u201e\u201f\u2018\u2019]+|''+")
+
+# Unified East-Slavic (Russian, Ukrainian, Belarusian) Cyrillic-to-Latin table.
+# Ukrainian і/ї/є/ґ and Russian и/ы/е/ё/э/г fold to the same Latin letters so
+# Ukrainian and Russian renderings of the same firm converge.
+_CYRILLIC_TO_LATIN: dict[str, str] = {
+    "а": "a",
+    "б": "b",
+    "в": "v",
+    "г": "g",
+    "ґ": "g",
+    "д": "d",
+    "е": "e",
+    "ё": "e",
+    "є": "e",
+    "э": "e",
+    "ж": "zh",
+    "з": "z",
+    "и": "i",
+    "і": "i",
+    "ї": "i",
+    "ы": "i",
+    "й": "y",
+    "к": "k",
+    "л": "l",
+    "м": "m",
+    "н": "n",
+    "о": "o",
+    "п": "p",
+    "р": "r",
+    "с": "s",
+    "т": "t",
+    "у": "u",
+    "ў": "u",
+    "ф": "f",
+    "х": "kh",
+    "ц": "ts",
+    "ч": "ch",
+    "ш": "sh",
+    "щ": "shch",
+    "ъ": "",
+    "ь": "",
+    "ю": "yu",
+    "я": "ya",
+}
+
+IDENTIFIER_FIELD_NAMES = frozenset(
+    {
+        "identifiers",
+        "identifier",
+        "ein",
+        "lei",
+        "inn",
+        "ogrn",
+        "tax_id",
+        "registration_number",
+    }
+)
+
+
+def transliterate_cyrillic(text: str) -> str:
+    """Transliterate East-Slavic Cyrillic characters to unified ASCII Latin.
+
+    Parameters
+    ----------
+    text : str
+        Input text potentially containing Cyrillic characters
+
+    Returns
+    -------
+    str
+        Text with Cyrillic letters mapped to unified Latin equivalents
+    """
+    if not _HAS_CYRILLIC_RE.search(text):
+        return text
+    transliterated = "".join(_CYRILLIC_TO_LATIN.get(ch, ch) for ch in text.lower())
+    return re.sub(r"\s+", " ", transliterated).strip()
+
+
+def normalize_for_blocking(name: str) -> str:
+    """Normalize Slavic and cross-script firm names before embedding.
+
+    Spelled-out Russian and Ukrainian legal prefixes such as
+    ``ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ`` and
+    ``Товариство з обмеженою відповідальністю`` consume ~85% of WordPiece
+    tokens, causing English embedders to cluster firms by legal-form language
+    instead of company name. Stripping these legal forms and transliterating
+    Cyrillic to unified East-Slavic Latin aligns Ukrainian, Russian, and Latin
+    firm names while leaving non-Slavic Latin text untouched.
+
+    Parameters
+    ----------
+    name : str
+        Raw entity name or title
+
+    Returns
+    -------
+    str
+        Normalized text for semantic blocking
+    """
+    text = name.strip()
+    if not text:
+        return text
+
+    has_cyrillic = bool(_HAS_CYRILLIC_RE.search(text))
+    has_latin_slavic = bool(_LATIN_SLAVIC_LEGAL_RE.search(text))
+    if not has_cyrillic and not has_latin_slavic:
+        return text
+
+    cleaned = _QUOTE_RE.sub(" ", text)
+    if has_cyrillic:
+        cleaned = _CYR_LEGAL_RE.sub(" ", cleaned)
+    cleaned = _LATIN_SLAVIC_LEGAL_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"[\(\)]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-;:")
+
+    if len(cleaned) < 2:
+        cleaned = text
+
+    if _HAS_CYRILLIC_RE.search(cleaned):
+        cleaned = transliterate_cyrillic(cleaned)
+    return cleaned
+
+
+def extract_blocking_identifiers(attributes: dict[str, object]) -> set[str]:
+    """Extract normalized high-specificity registration or tax identifiers.
+
+    Parameters
+    ----------
+    attributes : dict[str, object]
+        Entity attributes dictionary
+
+    Returns
+    -------
+    set[str]
+        Lowercase alphanumeric tokens of length >= 5 containing at least one digit
+    """
+    tokens: set[str] = set()
+    for key, value in attributes.items():
+        if not value or not isinstance(value, str):
+            continue
+        clean_key = key.removeprefix("l_").removeprefix("r_").lower()
+        if clean_key not in IDENTIFIER_FIELD_NAMES:
+            continue
+        for raw_token in re.split(r"[;,\|]+", value):
+            token = re.sub(r"[^a-z0-9]", "", raw_token.lower())
+            if len(token) >= 5 and any(ch.isdigit() for ch in token):
+                tokens.add(token)
+    return tokens

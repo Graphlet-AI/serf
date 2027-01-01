@@ -12,9 +12,11 @@ from serf.embedding.fine_tune import (
     LabeledPair,
     entity_to_text,
     generate_labeled_pairs,
+    mine_hard_negatives,
     pairs_to_dataset,
     run_fine_tune,
 )
+from serf.eval.benchmarks import DATASET_REGISTRY
 
 
 def _entity(
@@ -36,6 +38,51 @@ def test_entity_to_text() -> None:
     json_text = entity_to_text(e, "json")
     assert '"name": "ThinkPad X1"' in json_text
     assert '"price": "1200"' in json_text
+
+    ua_firm = _entity(2, 'Товариство з обмеженою відповідальністю "СКС"')
+    assert entity_to_text(ua_firm, "normalized") == "sks"
+    assert entity_to_text(ua_firm, "union") == "sks"
+
+
+def test_generate_labeled_pairs_with_alias_augmentation_and_hard_negatives() -> None:
+    left1 = _entity(
+        0,
+        'Товариство з обмеженою відповідальністю "СКС"',
+        attrs={"l_aliases": "SKS LLC; OOO SKS"},
+    )
+    left2 = _entity(1, 'Товариство з обмеженою відповідальністю "Альфа"')
+    right1 = _entity(100000, 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "СКС"')
+    right2 = _entity(100001, 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "БЕТА"')
+
+    mock_model = MagicMock()
+    mock_model.encode.side_effect = [
+        np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32),
+        np.array([[0.99, 0.01], [0.95, 0.05]], dtype=np.float32),
+    ]
+    hard = mine_hard_negatives(
+        [left1, left2],
+        [right1, right2],
+        {(0, 100000)},
+        mock_model,
+        num_negatives=1,
+        strategy="normalized",
+    )
+    assert len(hard) == 1
+    assert (hard[0].id1, hard[0].id2) == (0, 100001)
+
+    pairs = generate_labeled_pairs(
+        [left1, left2, right1, right2],
+        {(0, 100000)},
+        negative_ratio=1.0,
+        strategy="normalized",
+        seed=42,
+        include_aliases=True,
+        hard_negatives=hard,
+    )
+    positives = [p for p in pairs if p.label == 1.0]
+    negatives = [p for p in pairs if p.label == 0.0]
+    assert len(positives) >= 2
+    assert any((n.id1, n.id2) == (0, 100001) for n in negatives)
 
 
 def test_generate_labeled_pairs_with_positives_and_negatives() -> None:
@@ -229,10 +276,10 @@ def test_run_fine_tune_all_datasets(
     )
     mock_sbert_cls.return_value = mock_model
 
-    # 5 datasets * 2 evaluations (raw + tuned)
+    # N datasets * 2 evaluations (raw + tuned)
     mock_eval_blocking.side_effect = [
-        MagicMock(blocking_recall=0.70 + i * 0.02, co_blocked=7, blocked_pairs=50)
-        for i in range(10)
+        MagicMock(blocking_recall=0.70 + i * 0.01, co_blocked=7, blocked_pairs=50)
+        for i in range(len(DATASET_REGISTRY) * 2)
     ]
 
     mock_trainer = MagicMock()
@@ -255,8 +302,10 @@ def test_run_fine_tune_all_datasets(
     assert isinstance(result, FineTuneResult)
     assert result.dataset == "all"
     assert result.dataset_results is not None
-    assert len(result.dataset_results) == 5
+    assert len(result.dataset_results) == len(DATASET_REGISTRY)
     assert "dblp-acm" in result.dataset_results
     assert "abt-buy" in result.dataset_results
+    assert "opensanctions-pairs" in result.dataset_results
+    assert "usorg-bench" in result.dataset_results
     mock_trainer.train.assert_called_once()
     mock_model.save_pretrained.assert_called_once()

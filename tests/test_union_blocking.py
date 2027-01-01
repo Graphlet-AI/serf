@@ -96,7 +96,7 @@ def test_union_block_keys_name_the_view_they_came_from() -> None:
 
 
 def test_a_single_view_leaves_block_keys_alone() -> None:
-    """Only the union namespaces its keys, so existing keys do not move."""
+    """Only multi-view strategies namespace their keys, so single-view keys stay bare."""
     with (
         patch(
             "serf.block.pipeline.embed_in_subprocess",
@@ -107,9 +107,9 @@ def test_a_single_view_leaves_block_keys_alone() -> None:
             return_value={"block_0": ["1"]},
         ),
     ):
-        blocks, _ = SemanticBlockingPipeline(model_name="m", auto_scale=False).run(
-            [_entity(1, "a")]
-        )
+        blocks, _ = SemanticBlockingPipeline(
+            model_name="m", auto_scale=False, blocking_strategy="name"
+        ).run([_entity(1, "a")])
 
     assert blocks[0].block_key == "block_0"
 

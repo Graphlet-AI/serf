@@ -1,6 +1,7 @@
 """Tests for FAISS-based blocking."""
 
 import numpy as np
+import pytest
 
 from serf.block.faiss_blocker import FAISSBlocker
 
@@ -18,7 +19,7 @@ def test_blocker_single_block() -> None:
 
 
 def test_blocker_multiple_blocks() -> None:
-    """Test creating multiple blocks from a larger dataset."""
+    """Test creating multiple blocks with default k=3 clustering."""
     blocker = FAISSBlocker(target_block_size=10)
     # Create 100 entities with 64-dim embeddings
     embeddings = np.random.randn(100, 64).astype(np.float32)
@@ -27,11 +28,27 @@ def test_blocker_multiple_blocks() -> None:
     blocks = blocker.block(embeddings, ids)
     # Should create multiple blocks
     assert len(blocks) > 1
-    # All entities should be assigned
-    all_ids = []
-    for block_ids in blocks.values():
-        all_ids.extend(block_ids)
+    # Every entity is assigned to k=3 clusters
+    all_ids = [eid for block_ids in blocks.values() for eid in block_ids]
+    assert len(all_ids) == len(ids) * 3
+    assert set(all_ids) == set(ids)
+
+
+def test_blocker_k1_disjoint() -> None:
+    """With k_clusters=1, every entity appears in exactly one block."""
+    blocker = FAISSBlocker(target_block_size=10, k_clusters=1)
+    embeddings = np.random.randn(100, 64).astype(np.float32)
+    ids = [f"id_{i}" for i in range(100)]
+
+    blocks = blocker.block(embeddings, ids)
+    all_ids = [eid for block_ids in blocks.values() for eid in block_ids]
     assert sorted(all_ids) == sorted(ids)
+
+
+def test_blocker_invalid_k_raises() -> None:
+    """k_clusters below 1 raises ValueError."""
+    with pytest.raises(ValueError, match="k_clusters"):
+        FAISSBlocker(k_clusters=0)
 
 
 def test_blocker_empty_input() -> None:

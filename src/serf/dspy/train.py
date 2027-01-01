@@ -459,6 +459,8 @@ def run_log_dir(
     blocking_strategy: str | None = None,
     student_model: str | None = None,
     teacher_model: str | None = None,
+    teacher_reasoning_effort: str | None = None,
+    k_clusters: int | None = None,
 ) -> str:
     """Return a GEPA state directory unique to this dataset, prompt and splits.
 
@@ -474,11 +476,11 @@ def run_log_dir(
     useful half: an interrupted run of the same prompt resumes, and a changed
     prompt starts clean.
 
-    The split sizes, blocking configuration, student model, and teacher model
-    are in the fingerprint too, because resumable state holds candidate programs
-    *and* their per-example validation scores. Resuming onto a different valset,
-    different blocks, or a different student/teacher model would carry scores or
-    candidates from a different setup.
+    The split sizes, blocking configuration, student model, teacher model, and
+    teacher reasoning effort are in the fingerprint too, because resumable state
+    holds candidate programs *and* their per-example validation scores. Resuming
+    onto a different valset, different blocks, or a different student/teacher
+    model would carry scores or candidates from a different setup.
 
     Parameters
     ----------
@@ -499,6 +501,9 @@ def run_log_dir(
         Student LM identifier. Defaults to config ``models.student``.
     teacher_model : str | None
         Teacher LM identifier. Defaults to config ``models.teacher``.
+    teacher_reasoning_effort : str | None
+        Teacher reasoning effort. Defaults to config
+        ``models.teacher_reasoning_effort``.
 
     Returns
     -------
@@ -509,16 +514,20 @@ def run_log_dir(
     root = log_dir or str(config.get("optimize.log_dir", "data/gepa_logs"))
     sizes = sizes or get_split_sizes(dataset)
     b_model = blocking_model or str(config.get("models.embedding"))
-    b_strat = blocking_strategy or str(config.get("er.blocking.strategy", "name"))
+    b_strat = blocking_strategy or str(config.get("er.blocking.strategy", "union"))
     s_model = student_model or str(config.get("models.student"))
     t_model = teacher_model or str(config.get("models.teacher"))
+    t_effort = teacher_reasoning_effort or str(config.get("models.teacher_reasoning_effort", ""))
+    b_k = k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
     identity = (
         f"{instructions}\n"
         f"{sizes.train_records}/{sizes.val_records}/{sizes.holdout_records}\n"
         f"{b_model}\n"
         f"{b_strat}\n"
+        f"k={b_k}\n"
         f"{s_model}\n"
-        f"{t_model}"
+        f"{t_model}\n"
+        f"{t_effort}"
     )
     fingerprint = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
     return str(Path(root) / dataset / fingerprint)
@@ -608,6 +617,7 @@ def train_dataset(
     blocking_model: str | None = None,
     blocking_strategy: str | None = None,
     blocking_prompt: str | None = None,
+    k_clusters: int | None = None,
 ) -> TrainResult:
     """Optimize one benchmark dataset's matching prompt with GEPA.
 
@@ -676,12 +686,13 @@ def train_dataset(
     val_cap = _example_cap(val_blocks, "optimize.val_blocks")
     instructions_before = spec.signature.instructions
     b_model = str(blocking_model or config.get("models.embedding"))
-    b_strategy = (blocking_strategy or str(config.get("er.blocking.strategy", "name"))).lower()
+    b_strategy = (blocking_strategy or str(config.get("er.blocking.strategy", "union"))).lower()
     b_prompt = (
         blocking_prompt
         if blocking_prompt is not None
         else str(config.get("models.embedding_prompt", ""))
     )
+    b_k = k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
 
     benchmark = BenchmarkDataset.download(dataset, data_dir)
     left_entities, right_entities = benchmark.to_entities()
@@ -698,6 +709,7 @@ def train_dataset(
         model_name=b_model,
         embedding_prompt=b_prompt,
         blocking_strategy=b_strategy,
+        k_clusters=b_k,
         target_block_size=int(config.get("er.blocking.target_block_size", 30)),
         max_block_size=int(config.get("er.blocking.max_block_size", 100)),
         auto_scale=False,
@@ -747,6 +759,7 @@ def train_dataset(
             sizes=sizes,
             blocking_model=b_model,
             blocking_strategy=b_strategy,
+            k_clusters=b_k,
             student_model=student_model,
             teacher_model=teacher_model,
         ),

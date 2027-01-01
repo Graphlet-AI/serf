@@ -75,6 +75,25 @@ class EmbeddingCandidate:
         return self.model.split("/")[-1] + (" +prefix" if self.prompt else "")
 
 
+def _blocking_f1(recall: float, reduction_ratio: float) -> float:
+    """Compute the harmonic mean of blocking recall (PC) and reduction ratio (RR).
+
+    Parameters
+    ----------
+    recall : float
+        Pair completeness (fraction of gold pairs co-blocked)
+    reduction_ratio : float
+        Fraction of all possible pairs eliminated by blocking
+
+    Returns
+    -------
+    float
+        Harmonic mean of ``recall`` and ``reduction_ratio``, or 0.0 when both are 0
+    """
+    denom = recall + reduction_ratio
+    return (2.0 * recall * reduction_ratio / denom) if denom > 0.0 else 0.0
+
+
 @dataclass
 class BlockingSweepResult:
     """Blocking quality for one embedding model on one dataset.
@@ -115,11 +134,16 @@ class BlockingSweepResult:
     trust_remote_code : bool
         Whether the model repository's own code was executed to load it
     strategy : str
-        Text fed to the embedding: ``"name"``, ``"json"`` or ``"union"``
+        Text fed to the embedding: ``"name"``, ``"normalized"``, ``"json"``,
+        ``"union"`` or ``"rich"``
     blocked_pairs : int
         Distinct pairs the matcher would be asked to judge. Recall bought with
         a larger number here is recall bought with inference spend, so the two
         belong on the same row.
+    blocking_f1 : float
+        Harmonic mean of ``blocking_recall`` and ``reduction_ratio``
+    k_clusters : int
+        Nearest centroids assigned per record during FAISS clustering
     """
 
     dataset: str
@@ -138,8 +162,10 @@ class BlockingSweepResult:
     cumulative_co_blocked: int = 0
     cumulative_recall: float = 0.0
     trust_remote_code: bool = False
-    strategy: str = "name"
+    strategy: str = "union"
     blocked_pairs: int = 0
+    blocking_f1: float = 0.0
+    k_clusters: int = 3
 
     def as_dict(self) -> dict[str, object]:
         """Return the result as a plain dict."""
@@ -155,7 +181,8 @@ def evaluate_blocking(
     target_block_size: int,
     max_block_size: int,
     trust_remote_code: bool = False,
-    strategy: str = "name",
+    strategy: str | None = None,
+    k_clusters: int | None = None,
 ) -> BlockingSweepResult:
     """Block a record set with one embedding model and score pair completeness.
 
@@ -177,14 +204,21 @@ def evaluate_blocking(
         Oversized blocks are split at this size
     trust_remote_code : bool
         Execute the modelling code shipped in the model repository
-    strategy : str
-        ``"name"``, ``"json"`` or ``"union"``
+    strategy : str | None
+        ``"name"``, ``"normalized"``, ``"json"``, ``"union"`` or ``"rich"``.
+        Defaults to config ``er.blocking.strategy``.
+    k_clusters : int | None
+        Nearest centroids per record. Defaults to config ``er.blocking.k_clusters``.
 
     Returns
     -------
     BlockingSweepResult
         Blocking quality for this model
     """
+    resolved_strategy = (strategy or str(config.get("er.blocking.strategy", "union"))).lower()
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+    )
     pipeline = SemanticBlockingPipeline(
         model_name=model_name,
         target_block_size=target_block_size,
@@ -192,7 +226,8 @@ def evaluate_blocking(
         auto_scale=False,
         embedding_prompt=prompt,
         embedding_trust_remote_code=trust_remote_code,
-        blocking_strategy=strategy,
+        blocking_strategy=resolved_strategy,
+        k_clusters=resolved_k,
     )
 
     start = time.time()
@@ -206,10 +241,12 @@ def evaluate_blocking(
         if membership.get(left, NO_BLOCKS) & membership.get(right, NO_BLOCKS)
     )
     recall = co_blocked / len(ground_truth) if ground_truth else 0.0
+    bf1 = _blocking_f1(recall, metrics.reduction_ratio)
 
     logger.info(
-        f"{dataset} {model_name} prompt={prompt!r} strategy={strategy}: "
-        f"blocking recall {recall:.4f} ({co_blocked}/{len(ground_truth)}) "
+        f"{dataset} {model_name} prompt={prompt!r} strategy={resolved_strategy} k={resolved_k}: "
+        f"blocking recall {recall:.4f} ({co_blocked}/{len(ground_truth)}), "
+        f"RR {metrics.reduction_ratio:.4f}, BF1 {bf1:.4f} "
         f"over {metrics.blocked_pairs} pairs in {elapsed:.1f}s"
     )
 
@@ -229,8 +266,10 @@ def evaluate_blocking(
         cumulative_co_blocked=co_blocked,
         cumulative_recall=recall,
         trust_remote_code=trust_remote_code,
-        strategy=strategy,
+        strategy=resolved_strategy,
         blocked_pairs=metrics.blocked_pairs,
+        blocking_f1=bf1,
+        k_clusters=resolved_k,
     )
 
 
@@ -244,7 +283,8 @@ def evaluate_blocking_rounds(
     max_block_size: int,
     rounds: int,
     trust_remote_code: bool = False,
-    strategy: str = "name",
+    strategy: str | None = None,
+    k_clusters: int | None = None,
 ) -> list[BlockingSweepResult]:
     """Measure how much blocking recall extra ER rounds recover.
 
@@ -275,8 +315,11 @@ def evaluate_blocking_rounds(
         ER rounds to simulate
     trust_remote_code : bool
         Execute the modelling code shipped in the model repository
-    strategy : str
-        ``"name"``, ``"json"`` or ``"union"``
+    strategy : str | None
+        ``"name"``, ``"normalized"``, ``"json"``, ``"union"`` or ``"rich"``.
+        Defaults to config ``er.blocking.strategy``.
+    k_clusters : int | None
+        Nearest centroids per record. Defaults to config ``er.blocking.k_clusters``.
 
     Returns
     -------
@@ -284,6 +327,10 @@ def evaluate_blocking_rounds(
         One result per round, carrying both that round's recall and the
         cumulative recall through it
     """
+    resolved_strategy = (strategy or str(config.get("er.blocking.strategy", "union"))).lower()
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+    )
     current = entities
     # Recall is measured over the records the sweep started from. A merged
     # entity carries a minted id that is not one of them, so the expansion has
@@ -301,7 +348,8 @@ def evaluate_blocking_rounds(
             iteration=round_number,
             embedding_prompt=prompt,
             embedding_trust_remote_code=trust_remote_code,
-            blocking_strategy=strategy,
+            blocking_strategy=resolved_strategy,
+            k_clusters=resolved_k,
         )
 
         start = time.time()
@@ -330,6 +378,7 @@ def evaluate_blocking_rounds(
 
         recall = this_round / len(ground_truth) if ground_truth else 0.0
         cumulative = len(covered) / len(ground_truth) if ground_truth else 0.0
+        bf1 = _blocking_f1(recall, metrics.reduction_ratio)
 
         logger.info(
             f"{dataset} {model_name} round {round_number}: "
@@ -355,8 +404,10 @@ def evaluate_blocking_rounds(
                 cumulative_co_blocked=len(covered),
                 cumulative_recall=cumulative,
                 trust_remote_code=trust_remote_code,
-                strategy=strategy,
+                strategy=resolved_strategy,
                 blocked_pairs=metrics.blocked_pairs,
+                blocking_f1=bf1,
+                k_clusters=resolved_k,
             )
         )
 
@@ -377,7 +428,8 @@ def sweep_dataset(
     target_block_size: int | None = None,
     max_block_size: int | None = None,
     rounds: int = 1,
-    strategy: str = "name",
+    strategy: str | None = None,
+    k_clusters: int | None = None,
 ) -> list[BlockingSweepResult]:
     """Score every candidate embedding model on one benchmark.
 
@@ -402,8 +454,11 @@ def sweep_dataset(
         Split threshold. Defaults to config.
     rounds : int
         ER rounds to simulate per candidate. One means a single blocking pass.
-    strategy : str
-        Text fed to the embedding: ``"name"``, ``"json"`` or ``"union"``
+    strategy : str | None
+        Text fed to the embedding: ``"name"``, ``"normalized"``, ``"json"``,
+        ``"union"`` or ``"rich"``. Defaults to config ``er.blocking.strategy``.
+    k_clusters : int | None
+        Nearest centroids per record. Defaults to config ``er.blocking.k_clusters``.
 
     Returns
     -------
@@ -414,6 +469,10 @@ def sweep_dataset(
         target_block_size = int(config.get("er.blocking.target_block_size", 30))
     if max_block_size is None:
         max_block_size = int(config.get("er.blocking.max_block_size", 100))
+    resolved_strategy = (strategy or str(config.get("er.blocking.strategy", "union"))).lower()
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+    )
 
     benchmark = BenchmarkDataset.download(dataset, output_dir)
     left, right = benchmark.to_entities()
@@ -427,7 +486,8 @@ def sweep_dataset(
 
     logger.info(
         f"Sweeping {len(candidates)} embeddings on {dataset}: "
-        f"{len(entities)} records, {len(ground_truth)} gold pairs"
+        f"{len(entities)} records, {len(ground_truth)} gold pairs "
+        f"(strategy={resolved_strategy}, k={resolved_k})"
     )
 
     results: list[BlockingSweepResult] = []
@@ -444,7 +504,8 @@ def sweep_dataset(
                     max_block_size=max_block_size,
                     rounds=rounds,
                     trust_remote_code=candidate.trust_remote_code,
-                    strategy=strategy,
+                    strategy=resolved_strategy,
+                    k_clusters=resolved_k,
                 )
             )
         else:
@@ -458,7 +519,8 @@ def sweep_dataset(
                     target_block_size=target_block_size,
                     max_block_size=max_block_size,
                     trust_remote_code=candidate.trust_remote_code,
-                    strategy=strategy,
+                    strategy=resolved_strategy,
+                    k_clusters=resolved_k,
                 )
             )
     return results

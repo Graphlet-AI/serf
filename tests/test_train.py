@@ -460,13 +460,17 @@ def test_each_dataset_and_prompt_gets_its_own_gepa_state_directory() -> None:
     b = run_log_dir("abt-buy", "instructions A", log_dir="/tmp/logs")
     c = run_log_dir("dblp-acm", "instructions B", log_dir="/tmp/logs")
     d = run_log_dir("dblp-acm", "instructions A", log_dir="/tmp/logs", blocking_model="other/model")
-    e = run_log_dir("dblp-acm", "instructions A", log_dir="/tmp/logs", blocking_strategy="union")
+    e = run_log_dir("dblp-acm", "instructions A", log_dir="/tmp/logs", blocking_strategy="name")
     f = run_log_dir(
         "dblp-acm", "instructions A", log_dir="/tmp/logs", student_model="other/student"
     )
     g = run_log_dir(
         "dblp-acm", "instructions A", log_dir="/tmp/logs", teacher_model="gemini/gemini-4-argon"
     )
+    h = run_log_dir(
+        "dblp-acm", "instructions A", log_dir="/tmp/logs", teacher_reasoning_effort="large"
+    )
+    i = run_log_dir("dblp-acm", "instructions A", log_dir="/tmp/logs", k_clusters=1)
 
     assert a != b, "two datasets must not share state"
     assert a != c, "a rewritten prompt must not resume the old prompt's candidates"
@@ -474,6 +478,8 @@ def test_each_dataset_and_prompt_gets_its_own_gepa_state_directory() -> None:
     assert a != e, "different blocking strategies must not share state"
     assert a != f, "different student models must not share state"
     assert a != g, "different teacher models must not share state"
+    assert a != h, "different teacher reasoning efforts must not share state"
+    assert a != i, "different k_clusters values must not share state"
     assert a.startswith("/tmp/logs/dblp-acm/")
 
 

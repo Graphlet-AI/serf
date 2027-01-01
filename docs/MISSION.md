@@ -68,7 +68,14 @@ The bar is:
 - We additionally report the **clustering / full-table** setting — pairwise F1 over the transitive closure, cluster F1, and B-cubed — because that is the setting our system actually operates in and the pairwise setting flatters everyone.
 - We publish cost per thousand records alongside every F1. A score that costs 100x more than the baseline is a different result than the same score at parity.
 
-Current SERF baseline, for reference, on its own blocked-candidate protocol with `gemini-3.8-flash`: DBLP-ACM F1 0.849, Abt-Buy F1 0.844, DBLP-Scholar F1 0.671. These are the numbers we are trying to beat first. Precision is now 0.99 on two of three datasets; recall (0.57–0.74) is the binding constraint. They are not competitive yet, and saying so plainly is part of the method.
+Initial SERF baseline, for historical reference, on its earliest blocked-candidate protocol with `gemini-3.8-flash`: DBLP-ACM F1 0.849, Abt-Buy F1 0.844, DBLP-Scholar F1 0.671 (precision 0.99 on two of three datasets, recall 0.57–0.74).
+
+Current measured standing (`seed=42`, `openai/gpt-oss-120b-maas` student, `BAAI/bge-small-en-v1.5` blocker, `100.0000%` identifier conservation throughout):
+
+- **Round-1 blocking recall (`union, k=3`, disjoint holdout splits, 7 datasets)**: `0.9941` mean pair completeness (`1.0000` on `dblp-acm`, `abt-buy`, and `walmart-amazon`; `0.9962` on `dblp-scholar`; `0.9858` on `amazon-google`; `0.9938` on `usorg-bench`; `0.9826` overall and `1.0000` non-stub / `1.0000` Cyrillic RU/UA firms on `opensanctions-pairs`). See `experiments/blocking-multicentroid-slavic.md`.
+- **GEPA block-partition F1 (`union, k=3`, disjoint holdout splits, `gemini/gemini-helium` at `xhigh`, `1,405` holdout blocks)**: `0.8875 → 0.9056` 7-dataset mean (`+0.0181`; `dblp-acm 0.9884`, `abt-buy 0.9443`, `amazon-google 0.8476`, `walmart-amazon 0.9183`, `dblp-scholar 0.7109`, `opensanctions-pairs 0.9829`, `usorg-bench 0.9470`). Under prior `name, k=1` contrastive blocking with `gemini/gemini-4-argon`, 5-dataset mean holdout block-partition F1 reached `0.9492`. See `experiments/gepa-tuning-results.md`.
+- **3-iteration end-to-end resolution on disjoint holdout splits (`union, k=3` + GEPA prompts)**: `opensanctions-pairs` F1 `0.9756` (`P 0.9955`, `R 0.9565`, `440/443 = 99.32%` non-stub recall); `usorg-bench` F1 `0.9444` (`P 0.9358`, `R 0.9533`).
+- **3-iteration full-table end-to-end resolution (`--eval-split all`, untrained `name, k=1`)**: `0.8425` 5-dataset mean (`dblp-acm 0.9786`, `abt-buy 0.9284`, `dblp-scholar 0.8891`, `walmart-amazon 0.7711`, `amazon-google 0.6453`). See `experiments/full-scale-benchmark.md`.
 
 Note that a false positive merge is more damaging than a false negative merge - we must avoid these at all costs and our metrics should work accordingly. We must be relatively conservative about merging records that do not in fact match as it is an inherently destructive act, even though we track provenance.
 

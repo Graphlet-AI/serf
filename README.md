@@ -5,7 +5,7 @@
 
 SERF is an open-source Python framework for **semantic entity resolution and canonicalization** (match and merge). It combines a 33M-parameter CPU embedding blocker (`BAAI/bge-small-en-v1.5` + FAISS) with DSPy-orchestrated Large Language Models (LLMs) for whole-block entity matching, schema alignment, and field-level canonical record merging.
 
-With **just an open-weight 120B model (`openai/gpt-oss-120b-maas`) and DSPy GEPA reflective prompt optimization**—and zero LLM weight fine-tuning—SERF reaches a **94.92% five-dataset mean F1 on disjoint holdout splits** across the standard Leipzig / DeepMatcher benchmarks (**98.49%** on DBLP-ACM, **95.77%** on DBLP-Scholar, **95.33%** on Walmart-Amazon, **95.17%** on Abt-Buy, and **89.82%** on Amazon-Google), matching or surpassing published fine-tuned cross-encoders and end-to-end pipelines while enforcing **100% identifier conservation**.
+With **just an open-weight 120B student model (`openai/gpt-oss-120b-maas`), multi-centroid `union` blocking (`k=3`), and DSPy GEPA reflective prompt optimization**—and zero LLM weight fine-tuning—SERF reaches **99.41% mean Round-1 holdout blocking recall** across seven benchmarks (including **100.0%** on Ukrainian and Russian Cyrillic firms in `opensanctions-pairs`), **90.56% seven-dataset mean block-partition F1 across 1,405 disjoint holdout blocks** (`gemini/gemini-helium` at `xhigh` reasoning effort), and **97.56%** (`opensanctions-pairs`) and **94.44%** (`usorg-bench`) three-iteration end-to-end holdout F1 while enforcing **100% identifier conservation**. On the five classic Leipzig / DeepMatcher benchmarks under single-centroid contrastive blocking (`name, k=1`), GEPA with `gemini/gemini-4-argon` reached **94.92% five-dataset mean disjoint holdout F1** (**98.49%** on DBLP-ACM, **95.77%** on DBLP-Scholar, **95.33%** on Walmart-Amazon, **95.17%** on Abt-Buy, and **89.82%** on Amazon-Google).
 
 <div align="center">
   <img src="assets/entity_resolution.png" alt="Stages of entity resolution: blocking, matching, merging" width="600px" />
@@ -180,7 +180,7 @@ Set your LLM credentials in a `.env` file or export them in your shell:
 export GOOGLE_CLOUD_PROJECT="your-gcp-project"
 export VERTEX_AI_TOKEN="your-vertex-token"
 
-# Gemini API (for Gemini 4 Neon teacher/reflection model)
+# Gemini API (for Gemini Helium teacher/reflection model)
 export GEMINI_API_KEY="your-gemini-api-key"
 ```
 
@@ -235,7 +235,7 @@ serf edges --input data/graph_edges.parquet --output data/resolved_edges/
 
 ### 2. Benchmarks & Evaluation
 
-SERF includes built-in loaders and evaluation runners for standard Leipzig entity resolution benchmarks (`dblp-acm`, `abt-buy`, `walmart-amazon`, `amazon-google`, `dblp-scholar`):
+SERF includes built-in loaders and evaluation runners for seven entity resolution benchmarks: the five standard Leipzig / DeepMatcher benchmarks (`dblp-acm`, `abt-buy`, `walmart-amazon`, `amazon-google`, `dblp-scholar`) plus two entity-disjoint real-world organization and sanctions benchmarks (`opensanctions-pairs` and `usorg-bench`):
 
 ```bash
 # Download a benchmark dataset
@@ -247,8 +247,11 @@ serf benchmark --dataset dblp-acm --output data/results/
 # Run benchmark with multi-iteration re-blocking (default is 3 iterations)
 serf benchmark --dataset dblp-acm --max-iterations 3
 
-# Benchmark with union blocking (name + JSON representation for high product recall)
-serf benchmark --dataset amazon-google --blocking-strategy union
+# Benchmark with union blocking (default: Slavic-normalized name + JSON, k=3 centroids)
+serf benchmark --dataset amazon-google --blocking-strategy union --k-clusters 3
+
+# Benchmark with rich blocking (union + non-redundant exact INN/OGRN/LEI/EIN identifier blocks)
+serf benchmark --dataset opensanctions-pairs --blocking-strategy rich --k-clusters 3
 
 # Profile dataset attributes and match discriminativeness with Spark SQL
 serf profile-benchmark --dataset abt-buy --output data/abt_buy_profile.md
@@ -256,7 +259,7 @@ serf profile-benchmark --dataset abt-buy --output data/abt_buy_profile.md
 
 ### 3. Prompt Optimization with DSPy GEPA
 
-SERF uses GEPA to iteratively optimize DSPy matching signatures, using a student LM (`openai/gpt-oss-120b-maas`) guided by a reflection teacher LM (`gemini/gemini-4-neon` at `large` / `"high"` reasoning effort):
+SERF uses GEPA to iteratively optimize DSPy matching signatures, using a student LM (`openai/gpt-oss-120b-maas`) guided by a reflection teacher LM (`gemini/gemini-helium` at `xhigh` / maximum reasoning effort):
 
 ```bash
 # Inspect generated DSPy signatures and rendered prompts
@@ -277,57 +280,92 @@ serf benchmark --dataset dblp-acm --signature-mode per-dataset \
 Evaluate and compare embedding models purely on candidate blocking recall without spending LLM tokens, or fine-tune embedding representations using contrastive learning:
 
 ```bash
-# Sweep default candidate embeddings on blocking recall
-serf blocking-sweep --dataset dblp-acm --output data/blocking_sweep.json
+# Sweep candidate embeddings across all blocking strategies (name, normalized, json, union, rich) with k=3
+serf blocking-sweep --dataset dblp-acm --blocking-strategy all --k-clusters 3 --output data/blocking_sweep.json
 
 # Rank candidate embeddings against published MTEB benchmark categories
 serf mteb-rank --candidate-set all --sweep data/blocking_sweep.json
 
-# Contrastive embedding fine-tuning on labeled benchmark datasets (representation learning)
+# Contrastive embedding fine-tuning with hard-negative mining and alias augmentation
 serf fine-tune dblp-acm --model BAAI/bge-small-en-v1.5 --epochs 2 --batch-size 32 \
+  --strategy union --hard-negative-ratio 0.5 --include-aliases --k-clusters 3 \
   --output-dir data/models/fine-tuned-dblp-acm-bge-small-contrastive --seed 42
 ```
 
 ---
 
-## State-of-the-Art-Level Results with `gpt-oss-120b` and GEPA
+## Latest Performance Results (`gpt-oss-120b`, `union` + `k=3` Blocking, and GEPA)
 
 Most entity resolution papers test **pair classification (`PC-full` / `PC-down`)**: an oracle hands a fine-tuned cross-encoder or LLM a pre-selected list of candidate pairs, and the model answers yes or no to each pair in isolation. If a blocker would have missed a pair in real life, pair classification never finds out. If merging $A=B$ and $B=C$ would collapse a cluster across rounds, pair classification never sees that either.
 
-SERF runs **whole-block entity resolution** on raw tables using **only an open-weight 120B model (`openai/gpt-oss-120b-maas`) and DSPy GEPA reflective prompt optimization**—with **zero LLM weight fine-tuning** and a 33M-parameter CPU blocker (`BAAI/bge-small-en-v1.5`).
+SERF runs **whole-block entity resolution** on raw tables using **only an open-weight 120B student model (`openai/gpt-oss-120b-maas`) and DSPy GEPA reflective prompt optimization**—with **zero LLM weight fine-tuning** and a 33M-parameter CPU blocker (`BAAI/bge-small-en-v1.5`). Every number below carries its split (`holdout`, `validation`, or `all` full-table) and protocol label.
 
-### 1. `gpt-oss-120b` + GEPA Prompt Optimization on Disjoint Holdout Splits
+### 1. Multi-Centroid (`k=3`) and Slavic-Normalized `union` Blocking (7-Dataset Holdout)
 
-Rather than fine-tuning LLM weights or hand-tuning prompts on test errors, we partitioned each benchmark into three strictly disjoint match-group splits (`train`, `val`, and `holdout` at `seed=42`), reserving `val` and `holdout` first so training never starves evaluation:
+Scaling FAISS `nlist` by `k_clusters=3`, combining Slavic-normalized names with full-record JSON (`er.blocking.strategy: union`), and stripping Russian/Ukrainian corporate legal-form prefixes with unified East-Slavic Cyrillic-to-Latin transliteration (`serf.block.normalize.normalize_for_blocking`) lifts **7-dataset mean Round-1 disjoint holdout blocking recall from `86.80%` to `99.41%` (`+12.61` points)** with `BAAI/bge-small-en-v1.5` (`seed=42`, `target_block_size=30`, `max_block_size=100`).
 
-1. **Contrastive fine-tuning of the 33M-parameter CPU blocker (`serf fine-tune`)**: We fine-tuned `BAAI/bge-small-en-v1.5` for 2 epochs on CPU using `ContrastiveLoss` over the training split (`1:3` positive-to-negative cross-source pairs). On the unseen `holdout` splits, contrastive tuning lifted blocking recall from `67.05%` to **`90.62%`** (`+23.58` points) on Amazon-Google and to **`99.81%`** on DBLP-ACM, while shrinking candidate pairs by `13%` to `28%`.
-2. **Reflective prompt optimization with DSPy GEPA (`serf train`)**: Using `openai/gpt-oss-120b-maas` as the student matcher and `gemini/gemini-4-argon` (`reasoning_effort="medium"`) as the reflection teacher, GEPA ran student rollouts on training blocks, inspected the exact false-positive and false-negative pairs, evolved the DSPy signature instructions, and selected the winning prompt on a **~35-block validation split**. Only after GEPA finished did we score the baseline prompt and the GEPA-trained prompt—once—on the **disjoint holdout split** that GEPA never saw.
+| Configuration (`BAAI/bge-small-en-v1.5`, `seed=42`) | 7-Dataset Mean Holdout PC | 7-Dataset Mean Holdout RR | 7-Dataset Mean Holdout BF1 | Mean Candidate Pairs | `opensanctions-pairs` Non-Stub PC | `opensanctions-pairs` Cyrillic RU/UA Firms |
+| :-------------------------------------------------- | ------------------------: | ------------------------: | -------------------------: | -------------------: | --------------------------------: | -----------------------------------------: |
+| `name`, `k=1` (previous default)                    |                    86.80% |                    96.48% |                     90.98% |               27,561 |                   94.58% (419/443) |                              50.0% (10/20) |
+| `normalized`, `k=1`                                 |                    86.79% |                    96.47% |                     90.95% |               27,664 |                   96.16% (426/443) |                              85.0% (17/20) |
+| `union`, `k=1`                                      |                    94.62% |                    93.76% |                 **94.12%** |               50,969 |                   98.42% (436/443) |                              90.0% (18/20) |
+| `normalized`, `k=3` (scaled `nlist`)                |                    97.02% |                    89.74% |                     93.20% |               82,545 |                   99.10% (439/443) |                              90.0% (18/20) |
+| **`union`, `k=3` (scaled `nlist`, shipped default)** |                **99.41%** |                    82.41% |                     90.05% |              145,083 |              **100.00% (443/443)** |                         **100.0% (20/20)** |
+
+### 2. Latest 7-Dataset GEPA Optimization (`union`, `k=3`, `gemini/gemini-helium` at `xhigh`)
+
+Using the shipped default pipeline (`BAAI/bge-small-en-v1.5`, `er.blocking.strategy: union`, `er.blocking.k_clusters: 3`, student `openai/gpt-oss-120b-maas`, reflection teacher `gemini/gemini-helium` at `xhigh` reasoning effort, `seed=42`), GEPA trains on disjoint `train` blocks, selects on `35` `val` blocks, and scores once on **`1,405` untouched disjoint `holdout` blocks** across all seven datasets:
 
 ```bash
-uv run serf train --dataset <dataset> \
-  --blocking-model data/models/fine-tuned-<dataset>-bge-small-contrastive \
-  --num-threads 16
+uv run serf train --dataset <dataset> --blocking-strategy union --k-clusters 3 \
+  --max-metric-calls 320 --num-threads 8 --seed 42
 ```
 
-| Dataset (`gpt-oss-120b` + GEPA) | Train Blocks | Val Blocks | Holdout Blocks | Validation F1 (Written → GEPA) | Disjoint Holdout F1 (Written → GEPA) | Holdout Gain | Published `E2E` SOTA (SC-Block) | Published `PC-full` SOTA (Fine-Tuned Pair Classifiers) |
-| :------------------------------ | -----------: | ---------: | -------------: | :----------------------------: | :----------------------------------: | -----------: | ------------------------------: | -----------------------------------------------------: |
-| **DBLP-ACM**                    |           90 |         35 |             36 |       98.42% → **99.15%**      |         98.03% → **98.49%**          |   **+0.46%** |                   not published |                                   99.32% (EM-Join '25) |
-| **DBLP-Scholar**                |          119 |         35 |             44 |       60.16% → **96.85%**      |         66.61% → **95.77%**          |  **+29.16%** |                   not published |                             98.51% (Jellyfish-13B '24) |
-| **Walmart-Amazon**              |          140 |         35 |             42 |       87.45% → **94.71%**      |         87.85% → **95.33%**          |   **+7.48%** |                          86.00% |                            91.62% (Qwen3-4B LoRA '26) |
-| **Abt-Buy**                     |           22 |         25 |             25 |       87.91% → **97.61%**      |         91.52% → **95.17%**          |   **+3.65%** |                          92.90% |                            95.15% (Qwen3-8B LoRA '26) |
-| **Amazon-Google**               |           66 |         35 |             35 |       82.53% → **92.36%**      |         82.13% → **89.82%**          |   **+7.69%** |                          80.30% |                              81.69% (Jellyfish-7B '24) |
-| **5-Dataset Mean**              |              |            |                |     **83.29% → 96.13%**        |       **85.23% → 94.92%**            |   **+9.69%** |                               — |                                                 93.26% |
+| Dataset (`union`, `k=3`, 35-val, `gemini-helium` `xhigh`) | Train Blocks | Val Blocks | Holdout Blocks | Validation F1 (Written → GEPA) | Disjoint Holdout F1 (Written → GEPA) | Holdout Gain |
+| :-------------------------------------------------------- | -----------: | ---------: | -------------: | :----------------------------: | :----------------------------------: | -----------: |
+| **DBLP-ACM** (`320` calls)                                |          526 |         35 |            217 |       99.24% → **99.93%**      |           98.89% → 98.84%            |       -0.05% |
+| **Abt-Buy** (`320` calls)                                 |          137 |         35 |            152 |       90.36% → **92.77%**      |         90.35% → **94.43%**          |   **+4.08%** |
+| **Amazon-Google** (`480` calls)                           |          336 |         35 |            201 |         84.30% → 84.30%        |           84.76% → 84.76%            |        0.00% |
+| **Walmart-Amazon** (`320` calls)                          |          750 |         35 |            200 |       93.79% → **96.89%**      |         90.49% → **91.83%**          |   **+1.35%** |
+| **DBLP-Scholar** (`320` calls)                            |          519 |         35 |            204 |       66.23% → **70.48%**      |         67.54% → **71.09%**          |   **+3.55%** |
+| **OpenSanctions Pairs** (`320` calls)                     |          544 |         35 |            216 |       96.72% → **97.13%**      |         97.95% → **98.29%**          |   **+0.34%** |
+| **USORG-Bench** (`320` calls)¹                            |        1,058 |         35 |            215 |       90.65% → **95.72%**      |         91.29% → **94.70%**          |   **+3.42%** |
+| **5-Dataset Mean (Leipzig / DeepMatcher)**                |              |            |            974 |     **86.78% → 88.88%**        |       **86.40% → 88.19%**            |   **+1.79%** |
+| **7-Dataset Mean (All Benchmarks)**                       |              |            |          1,405 |     **88.76% → 91.03%**        |       **88.75% → 90.56%**            |   **+1.81%** |
 
-*Protocol note: SERF's holdout column reports macro-averaged block-partition F1 on the disjoint `holdout` split reserved by `sample_random_splits` (`seed=42`). Published `E2E` SOTA (SC-Block, CIKM 2023) scores full-table blocking + pairwise matching, and published `PC-full` SOTA scores supervised pair classification over the pre-built DeepMatcher test pair tables.*
+*¹ Two of `215` `usorg-bench` holdout blocks hit the 60s Vertex student request timeout and scored `0.0`.*
 
-**Why `gpt-oss-120b` + GEPA reaches `94.92%` mean holdout F1 without weight fine-tuning:**
+### 3. Three-Iteration End-to-End Holdout Resolution on `opensanctions-pairs` and `usorg-bench`
 
-- **+9.69 points mean holdout F1 gain from prompt evolution alone**: Across all five benchmarks, GEPA lifted `gpt-oss-120b` from `85.23%` to **`94.92%`** on unseen holdout blocks (`89.82%` to `98.49%` across every dataset), outperforming the `93.26%` five-dataset mean of task-specific LoRA/instruction-tuned models (`Qwen3-8B LoRA`, `Jellyfish-13B`, `EM-Join`) on their respective test sets.
-- **Retailer SKU stripping and price fallback on Abt-Buy (`95.17%` holdout F1, `+3.65%`)**: During reflection, Gemini 4 Argon noticed that `abt.name` often lists an internal store SKU while hiding the manufacturer model code inside `abt.description`, and that retailers append kit suffixes (`BD`, `KIT`, `2PK`, `B2`). It rewrote the instructions for `gpt-oss-120b` to strip kit suffixes, extract model numbers from descriptions, and use within-25% price agreement to confirm fallback matches when one side omits the model code.
-- **Resolving 1-to-N bipartite structure on Amazon-Google (`89.82%`, `+7.69%`), Walmart-Amazon (`95.33%`, `+7.48%`), and DBLP-Scholar (`95.77%`, `+29.16%`)**: In those three datasets, a single left-side entity frequently matches 2 to 6 duplicate right-side records in the same block. Reading the training error feedback (`"Emitted N pair(s) that are NOT matches: (100xxx, 100yyy)"`), the reflection teacher rewrote the output rules so `gpt-oss-120b` emits clean 2-element `[left_id, right_id]` cross-source groups, eliminating same-source false positives in a single reflection step.
-- **Sizing validation to ~35 blocks (`config.yml` `val_blocks: 35`)**: Under an earlier 200-record validation budget (4 to 6 blocks), 4 of 6 blocks scored `1.0` immediately and Pareto selection saturated. Sizing validation to ~35 blocks (`1,100` to `2,100` records, matching DSPy's full-eval threshold) ensured that validation gains (`83.29% → 96.13%`) transferred directly to the untouched holdout split (`85.23% → 94.92%`).
+Evaluating the full three-iteration blocking + matching + canonical merging loop on the disjoint `holdout` split (`serf benchmark --dataset <dataset> --eval-split holdout --max-iterations 3 --blocking-strategy union --k-clusters 3 --signature-mode per-dataset --trained-prompts --seed 42`):
 
-### 2. Full-Table 3-Iteration End-to-End Resolution (`--eval-split all`)
+| Dataset | Pipeline Configuration | Precision | Recall | Holdout `E2E` F1 | TP / FP / Gold (Predicted / Scored) | Records Conserved |
+| :------ | :--------------------- | --------: | -----: | ---------------: | ----------------------------------: | ----------------: |
+| **OpenSanctions Pairs** | Baseline (`name, k=1`, untrained) | 99.53% | 92.39% | 95.83% | 425 / 2 / 460 | 100.0000% |
+| **OpenSanctions Pairs** | Contrastive blocker (`name, k=1`, untrained) | 99.77% | 93.04% | 96.29% | 428 / 1 / 460 | 100.0000% |
+| **OpenSanctions Pairs** | **`union, k=3` + `union, k=3` GEPA prompt** | **99.55%** | **95.65%** | **97.56%** | **440 / 2 / 460** (442 / 442) | **100.0000%** |
+| **USORG-Bench** | Baseline (`name, k=1`, untrained) | 97.59% | 75.70% | 85.26% | 243 / 6 / 321 | 100.0000% |
+| **USORG-Bench** | Contrastive blocker (`name, k=1`) + prior GEPA | 99.19% | 76.32% | 86.27% | 245 / 2 / 321 | 100.0000% |
+| **USORG-Bench** | **`union, k=3` + `union, k=3` GEPA prompt** | 93.58% | **95.33%** | **94.44%** | **306 / 21 / 321** (328 / 327) | **100.0000%** |
+
+On `opensanctions-pairs`, `17` of the `460` holdout gold pairs are blank `"Company"` / `"Person"` annotation stubs with empty names, aliases, and identifiers; `440 / 443` represents **99.32% non-stub end-to-end holdout recall** with only `2` false positives. On `usorg-bench`, `union, k=3` + GEPA lifts end-to-end holdout recall by `+19.01` points (`76.32% → 95.33%`) and holdout F1 by `+8.17` points (`86.27% → 94.44%`).
+
+### 4. Prior 5-Dataset Contrastive Blocker + GEPA Holdout Comparison (`name, k=1`)
+
+Earlier GEPA runs used `name, k=1` blocking with per-dataset contrastive fine-tuned `BAAI/bge-small-en-v1.5` checkpoints (`serf fine-tune`, 2 epochs on CPU, `1:3` positive-to-negative pairs, lifting `amazon-google` `name, k=1` holdout blocking recall from `67.05%` to `90.62%`). Under `gemini/gemini-4-argon` (`reasoning_effort="medium"`), GEPA lifted 5-dataset mean holdout block-partition F1 to **94.92%**; `gemini/gemini-4-neon` (`large`) reached **94.74%**, `gemini/gemini-helium` (`large`) reached **93.45%**, and `gemini/gemini-helium` (`xhigh`, enforcing strict disjoint block partitions) reached **88.50%** on 5 datasets (**89.82%** on 7 datasets).
+
+| Dataset (`name, k=1`, contrastive, `gemini-4-argon`) | Train Blocks | Val Blocks | Holdout Blocks | Validation F1 (Written → GEPA) | Disjoint Holdout F1 (Written → GEPA) | Holdout Gain | Published `E2E` SOTA (SC-Block) | Published `PC-full` SOTA (Fine-Tuned Pair Classifiers) |
+| :--------------------------------------------------- | -----------: | ---------: | -------------: | :----------------------------: | :----------------------------------: | -----------: | ------------------------------: | -----------------------------------------------------: |
+| **DBLP-ACM**                                         |           90 |         35 |             36 |       98.42% → **99.15%**      |         98.03% → **98.49%**          |   **+0.46%** |                   not published |                                   99.32% (EM-Join '25) |
+| **DBLP-Scholar**                                     |          119 |         35 |             44 |       60.16% → **96.85%**      |         66.61% → **95.77%**          |  **+29.16%** |                   not published |                             98.51% (Jellyfish-13B '24) |
+| **Walmart-Amazon**                                   |          140 |         35 |             42 |       87.45% → **94.71%**      |         87.85% → **95.33%**          |   **+7.48%** |                          86.00% |                            91.62% (Qwen3-4B LoRA '26) |
+| **Abt-Buy**                                          |           22 |         25 |             25 |       87.91% → **97.61%**      |         91.52% → **95.17%**          |   **+3.65%** |                          92.90% |                            95.15% (Qwen3-8B LoRA '26) |
+| **Amazon-Google**                                    |           66 |         35 |             35 |       82.53% → **92.36%**      |         82.13% → **89.82%**          |   **+7.69%** |                          80.30% |                              81.69% (Jellyfish-7B '24) |
+| **5-Dataset Mean**                                   |              |            |            182 |     **83.29% → 96.13%**        |       **85.23% → 94.92%**            |   **+9.69%** |                               — |                                                 93.26% |
+
+*Protocol note: SERF's holdout block-partition columns report macro-averaged block-partition F1 on the disjoint `holdout` split reserved by `sample_random_splits` (`seed=42`). Published `E2E` SOTA (SC-Block, CIKM 2023) scores full-table blocking + pairwise matching, and published `PC-full` SOTA scores supervised pair classification over the pre-built DeepMatcher test pair tables.*
+
+### 5. Full-Table 3-Iteration End-to-End Resolution (`--eval-split all`, Untrained)
 
 We also evaluate SERF across the **100% unsplit tables** (`--eval-split all --max-iterations 3`) across three rounds of blocking, whole-block matching, merging, and transitive closure. Along the way, SERF enforces **100.0000% identifier conservation**: every input record ID must exit the pipeline either as a canonical record or inside one's `source_uuids` lineage list.
 
@@ -354,8 +392,9 @@ uv run serf benchmark --dataset <dataset> --signature-mode per-dataset \
 
 For the complete lab notebooks, commands, seeds, and logs behind every number above:
 
-- [experiments/gepa-tuning-results.md](experiments/gepa-tuning-results.md): GEPA prompt optimization with `gpt-oss-120b` and Gemini 4 Argon on disjoint holdout splits (`94.92%` mean F1).
-- [experiments/embedding-contrastive-finetuning.md](experiments/embedding-contrastive-finetuning.md): Contrastive fine-tuning of `BAAI/bge-small-en-v1.5` (`+23.6%` blocking recall on Amazon-Google).
+- [experiments/gepa-tuning-results.md](experiments/gepa-tuning-results.md): 7-dataset GEPA prompt optimization across `union, k=3` (`90.56%` mean holdout F1 across `1,405` blocks, plus `97.56%` / `94.44%` end-to-end 3-iteration holdout F1) and prior `name, k=1` teacher comparisons (`Argon`, `Neon`, `Helium`).
+- [experiments/blocking-multicentroid-slavic.md](experiments/blocking-multicentroid-slavic.md): Multi-centroid `k=3` scaled-`nlist` blocking, multi-strategy `union`/`rich` ablation (`99.41%` 7-dataset mean holdout PC), and Ukrainian/Russian Cyrillic firm normalization (`50% → 100%` recall).
+- [experiments/embedding-contrastive-finetuning.md](experiments/embedding-contrastive-finetuning.md): Contrastive fine-tuning of `BAAI/bge-small-en-v1.5` (`+23.6%` `name, k=1` blocking recall on Amazon-Google).
 - [experiments/split-sizing.md](experiments/split-sizing.md): Why 6-block validation sets saturate and how splits were resized to ~35 validation blocks.
 - [experiments/full-scale-benchmark.md](experiments/full-scale-benchmark.md): Full-table 3-iteration end-to-end benchmark and why match-group samples overstate precision.
 - [experiments/state-of-the-art.md](experiments/state-of-the-art.md): Literature audit separating `PC-full`, `PC-down`, and `E2E` protocols.
@@ -370,12 +409,12 @@ All configuration is centralized in `config.yml` and accessed through `serf.conf
 ```yaml
 models:
   student: "openai/gpt-oss-120b-maas" # Fast open-weight task model
-  teacher: "gemini/gemini-4-neon" # Reflection model for GEPA
-  teacher_reasoning_effort: "large"
+  teacher: "gemini/gemini-helium" # Reflection model for GEPA
+  teacher_reasoning_effort: "xhigh"
   llm: "${models.student}"
   embedding: "BAAI/bge-small-en-v1.5" # Vector blocking model
   request_timeout_seconds: 60
-  teacher_request_timeout_seconds: 360
+  teacher_request_timeout_seconds: 480
 
 optimize:
   auto: "light"
@@ -385,6 +424,8 @@ optimize:
 er:
   max_iterations: 3 # Multi-round resolution rounds
   blocking:
+    strategy: union # Slavic-normalized name + full-record JSON
+    k_clusters: 3 # Nearest FAISS centroids per record (scales nlist by k)
     target_block_size: 30
     min_block_size: 2
     max_block_size: 100

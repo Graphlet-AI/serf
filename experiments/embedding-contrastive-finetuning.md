@@ -91,6 +91,62 @@ CPU training.
 
 ---
 
+### OpenSanctions Pairs (Sanctions & PEP Watchlist Benchmark)
+
+- **Command**: `serf fine-tune opensanctions-pairs --epochs 2 --batch-size 16 --output-dir data/models/fine-tuned-opensanctions-pairs-bge-small-contrastive --seed 42`
+- **Artifact Log**: `/opt/cursor/artifacts/fine_tune_opensanctions-pairs.log`
+- **Data Splits**: 4,140 train pairs (1,035 gold), 1,844 val pairs (461 gold), 1,840 holdout pairs (460 gold)
+- **Training Wall Clock**: 647.2 seconds on 4-core CPU (518 steps, best checkpoint: step 300)
+
+| Metric | Raw Base (`bge-small-en-v1.5`) | Fine-Tuned (`ContrastiveLoss`) | Delta |
+|---|---|---|---|
+| Holdout Cosine Accuracy | 0.9755 | **0.9788** | +0.0033 |
+| Holdout Cosine F1 | 0.9492 | **0.9566** | +0.0075 |
+| Holdout Cosine Recall | 0.9130 | **0.9348** | +0.0218 |
+| Holdout Cosine Average Precision | 0.9850 | **0.9911** | +0.0061 |
+| **Holdout Blocking Recall** | **0.9217** (424/460) | **0.9239** (425/460) | **+0.0022** |
+| Missed Gold Pairs in Blocking | 36 | **35** | **-2.8%** |
+| Matcher Pairs to Compare | 23,859 | 25,069 | +5.1% |
+| Reduction Ratio | 0.9668 | 0.9652 | -0.0016 |
+
+**Analysis**:
+OpenSanctions Pairs spans cross-script transliterations (Cyrillic, Arabic, Chinese, and Latin
+aliases), multi-jurisdiction sanctions programs, and registration numbers. Contrastive fine-tuning
+raises holdout cosine F1 by +0.0075 (`0.9492 → 0.9566`) and lifts holdout blocking recall from
+`0.9217` to `0.9239` (+0.0022).
+
+---
+
+### USORG-Bench (US Organization & Non-Profit Benchmark)
+
+- **Command**: `serf fine-tune usorg-bench --epochs 2 --batch-size 32 --output-dir data/models/fine-tuned-usorg-bench-bge-small-contrastive --seed 42`
+- **Artifact Log**: `/opt/cursor/artifacts/fine_tune_usorg-bench.log`
+- **Data Splits**: 5,084 train pairs (1,271 gold), 1,436 val pairs (359 gold), 1,284 holdout pairs (321 gold)
+- **Training Wall Clock**: 190.6 seconds on 4-core CPU (318 steps, best checkpoint: step 250)
+
+| Metric | Raw Base (`bge-small-en-v1.5`) | Fine-Tuned (`ContrastiveLoss`) | Delta |
+|---|---|---|---|
+| Holdout Cosine Accuracy | 0.9626 | **0.9634** | +0.0008 |
+| Holdout Cosine F1 | 0.9211 | **0.9231** | +0.0020 |
+| Holdout Cosine Recall | 0.8723 | **0.8785** | +0.0062 |
+| Holdout Cosine Average Precision | 0.9460 | **0.9608** | +0.0148 |
+| **Holdout Blocking Recall** | **0.7259** (233/321) | **0.7757** (249/321) | **+0.0498** |
+| Missed Gold Pairs in Blocking | 88 | **72** | **-18.2%** |
+| Matcher Pairs to Compare | 24,538 | **23,706** | **-3.4%** |
+| Max Block Size | 84 | **75** | **-10.7%** |
+| Reduction Ratio | 0.9659 | **0.9671** | +0.0012 |
+
+**Analysis**:
+USORG-Bench pairs organization names that share high-frequency institutional tokens (`Foundation`,
+`Association`, `Inc`, `University`, `County`, `Services`) or differ by acronyms and DBA names.
+Off-the-shelf `bge-small-en-v1.5` clusters records by generic institutional suffix rather than
+distinctive root name, achieving `0.7259` blocking recall (`233/321` gold pairs). Two epochs of
+contrastive fine-tuning raise holdout blocking recall to **`0.7757`** (`249/321` gold pairs,
+**`+0.0498`** / +4.98 percentage points, recovering 16 missing gold pairs) while simultaneously
+shrinking candidate pairs by 3.4% (`24,538 → 23,706`) and max block size by 10.7% (`84 → 75`).
+
+---
+
 ### Unified Single Embedding Model Across All 5 Datasets (`serf fine-tune all`)
 
 Rather than maintaining separate, dataset-specific embedding checkpoints, a single unified embedding

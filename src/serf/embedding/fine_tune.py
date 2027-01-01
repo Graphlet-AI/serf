@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from datasets import Dataset
 from sentence_transformers import SentenceTransformer, SentenceTransformerTrainer
@@ -28,6 +30,7 @@ from sentence_transformers.sentence_transformer.training_args import (
 )
 
 from serf.block.embeddings import get_torch_device
+from serf.block.normalize import normalize_for_blocking
 from serf.config import config
 from serf.dspy.types import Entity
 from serf.eval.benchmarks import DATASET_REGISTRY, RIGHT_ID_OFFSET, BenchmarkDataset
@@ -105,8 +108,9 @@ def entity_to_text(entity: Entity, strategy: str = "name") -> str:
     entity : Entity
         The entity to render
     strategy : str
-        "name" for entity name, "json" for attributes JSON representation, or
-        "combined" for name + description
+        ``"name"`` for raw entity name, ``"normalized"`` (or ``"union"`` /
+        ``"rich"``) for Slavic-normalized name, ``"json"`` for attributes JSON
+        representation, or ``"combined"`` for name + description
 
     Returns
     -------
@@ -115,12 +119,132 @@ def entity_to_text(entity: Entity, strategy: str = "name") -> str:
     """
     if strategy == "json":
         return entity.json_for_embedding()
+    if strategy in ("normalized", "union", "rich"):
+        return normalize_for_blocking(entity.text_for_embedding())
     if strategy == "combined":
         parts = [entity.text_for_embedding()]
         if entity.description:
             parts.append(entity.description)
         return " ".join(parts).strip()
     return entity.text_for_embedding()
+
+
+def _extract_aliases(entity: Entity, strategy: str) -> list[str]:
+    """Extract normalized alternate names from an entity's aliases field."""
+    raw = ""
+    for key, value in entity.attributes.items():
+        if key.removeprefix("l_").removeprefix("r_").lower() == "aliases" and isinstance(
+            value, str
+        ):
+            raw = value
+            break
+    if not raw:
+        return []
+    base = entity_to_text(entity, strategy).strip().lower()
+    aliases: list[str] = []
+    seen = {base}
+    for part in re.split(r"[;|]+", raw):
+        cleaned = normalize_for_blocking(part) if strategy != "name" else part.strip()
+        if cleaned and len(cleaned) >= 2 and cleaned.lower() not in seen:
+            seen.add(cleaned.lower())
+            aliases.append(cleaned)
+    return aliases
+
+
+def mine_hard_negatives(
+    left_entities: list[Entity],
+    right_entities: list[Entity],
+    gold_set: set[tuple[int, int]],
+    model: SentenceTransformer,
+    *,
+    num_negatives: int,
+    strategy: str = "normalized",
+    prompt: str = "",
+) -> list[LabeledPair]:
+    """Mine hard non-matching cross-source pairs with highest base-model similarity.
+
+    Parameters
+    ----------
+    left_entities : list[Entity]
+        Left-source entities in the split
+    right_entities : list[Entity]
+        Right-source entities in the split
+    gold_set : set[tuple[int, int]]
+        Known positive (left_id, right_id) pairs to exclude
+    model : SentenceTransformer
+        Base embedding model used to score cross-source cosine similarity
+    num_negatives : int
+        Maximum number of hard negative pairs to return
+    strategy : str
+        Text rendering strategy
+    prompt : str
+        Instruction prefix for the embedding model
+
+    Returns
+    -------
+    list[LabeledPair]
+        Hard negative pairs ordered by descending similarity
+    """
+    if num_negatives <= 0 or not left_entities or not right_entities:
+        return []
+
+    left_texts = [entity_to_text(e, strategy) for e in left_entities]
+    right_texts = [entity_to_text(e, strategy) for e in right_entities]
+    left_inputs = [prompt + t for t in left_texts] if prompt else left_texts
+    right_inputs = [prompt + t for t in right_texts] if prompt else right_texts
+
+    left_embs = np.asarray(
+        model.encode(left_inputs, batch_size=64, normalize_embeddings=True, convert_to_numpy=True),
+        dtype=np.float32,
+    )
+    right_embs = np.asarray(
+        model.encode(right_inputs, batch_size=64, normalize_embeddings=True, convert_to_numpy=True),
+        dtype=np.float32,
+    )
+    if left_embs.ndim != 2 or right_embs.ndim != 2:
+        return []
+
+    sim = left_embs @ right_embs.T
+    top_per_left = min(
+        len(right_entities), max(3, (num_negatives // max(1, len(left_entities))) + 2)
+    )
+    candidates: list[tuple[float, int, int]] = []
+    for li, l_ent in enumerate(left_entities):
+        if not left_texts[li]:
+            continue
+        row = sim[li]
+        top_indices = np.argsort(row)[-top_per_left:][::-1]
+        for ri_val in top_indices:
+            ri = int(ri_val)
+            r_ent = right_entities[ri]
+            if not right_texts[ri]:
+                continue
+            if (l_ent.id, r_ent.id) in gold_set:
+                continue
+            candidates.append((float(row[ri]), li, ri))
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    hard_negatives: list[LabeledPair] = []
+    seen: set[tuple[int, int]] = set()
+    for _score, li, ri in candidates:
+        l_ent = left_entities[li]
+        r_ent = right_entities[ri]
+        key = (l_ent.id, r_ent.id)
+        if key in seen:
+            continue
+        seen.add(key)
+        hard_negatives.append(
+            LabeledPair(
+                sentence1=left_texts[li],
+                sentence2=right_texts[ri],
+                label=0.0,
+                id1=l_ent.id,
+                id2=r_ent.id,
+            )
+        )
+        if len(hard_negatives) >= num_negatives:
+            break
+    return hard_negatives
 
 
 def generate_labeled_pairs(
@@ -131,6 +255,8 @@ def generate_labeled_pairs(
     strategy: str = "name",
     seed: int = 42,
     max_negatives: int | None = None,
+    include_aliases: bool = False,
+    hard_negatives: list[LabeledPair] | None = None,
 ) -> list[LabeledPair]:
     """Generate positive and hard/random negative pairs from entities and ground truth.
 
@@ -143,11 +269,17 @@ def generate_labeled_pairs(
     negative_ratio : float
         Ratio of negative pairs to positive pairs (e.g. 3.0 means 3 negatives per positive)
     strategy : str
-        Entity text rendering strategy ("name", "json", "combined")
+        Entity text rendering strategy (``"name"``, ``"normalized"``, ``"json"``,
+        ``"combined"``, ``"union"``, ``"rich"``)
     seed : int
         RNG seed for negative sampling
     max_negatives : int | None
         Optional maximum cap on negative pairs
+    include_aliases : bool
+        When True, add positive pairs linking entities to their alternate names
+        in the ``aliases`` attribute
+    hard_negatives : list[LabeledPair] | None
+        Pre-mined hard negative pairs to mix with random negatives
 
     Returns
     -------
@@ -176,6 +308,21 @@ def generate_labeled_pairs(
                 positives.append(
                     LabeledPair(sentence1=t1, sentence2=t2, label=1.0, id1=l_id, id2=r_id)
                 )
+            if include_aliases:
+                for alias in _extract_aliases(e1, strategy)[:2]:
+                    if t2:
+                        positives.append(
+                            LabeledPair(
+                                sentence1=alias, sentence2=t2, label=1.0, id1=l_id, id2=r_id
+                            )
+                        )
+                for alias in _extract_aliases(e2, strategy)[:2]:
+                    if t1:
+                        positives.append(
+                            LabeledPair(
+                                sentence1=t1, sentence2=alias, label=1.0, id1=l_id, id2=r_id
+                            )
+                        )
 
     if not positives:
         return []
@@ -184,9 +331,19 @@ def generate_labeled_pairs(
     if max_negatives is not None:
         num_negatives = min(num_negatives, max_negatives)
 
-    # 2. Mine hard/lexical negatives (random cross-source pairs not in ground truth)
+    # 2. Combine mined hard negatives with random cross-source negatives
     negatives: list[LabeledPair] = []
     seen_neg_pairs: set[tuple[int, int]] = set()
+    if hard_negatives:
+        for pair in hard_negatives:
+            pair_key = (pair.id1, pair.id2)
+            if pair_key in gold_set or pair_key in seen_neg_pairs:
+                continue
+            seen_neg_pairs.add(pair_key)
+            negatives.append(pair)
+            if len(negatives) >= num_negatives:
+                break
+
     max_attempts = num_negatives * 10
     attempts = 0
 
@@ -249,7 +406,10 @@ def run_fine_tune(
     margin: float = 0.5,
     loss_type: str = "contrastive",
     negative_ratio: float = 3.0,
-    strategy: str = "name",
+    hard_negative_ratio: float = 0.5,
+    include_aliases: bool = True,
+    strategy: str | None = None,
+    k_clusters: int | None = None,
     seed: int = 42,
     warmup_ratio: float = 0.1,
     weight_decay: float = 0.01,
@@ -281,8 +441,19 @@ def run_fine_tune(
         "contrastive", "online_contrastive", "mnrl", or "cosent"
     negative_ratio : float
         Ratio of negative pairs to positive pairs in training/val
-    strategy : str
-        Text rendering strategy ("name", "json", "combined")
+    hard_negative_ratio : float
+        Share of training negatives mined from highest-similarity non-matching
+        cross-source pairs under the base model (0.0 disables hard-negative mining)
+    include_aliases : bool
+        Include positive alias-name pairs on the training split when an entity
+        has an ``aliases`` attribute
+    strategy : str | None
+        Text rendering and blocking strategy (``"name"``, ``"normalized"``,
+        ``"json"``, ``"combined"``, ``"union"``, ``"rich"``). Defaults to config
+        ``er.blocking.strategy``.
+    k_clusters : int | None
+        Nearest centroids per record during holdout blocking evaluation.
+        Defaults to config ``er.blocking.k_clusters``.
     seed : int
         RNG seed for reproducibility
     warmup_ratio : float
@@ -307,6 +478,12 @@ def run_fine_tune(
     """
     device = device or get_torch_device()
     model_name = model_name or str(config.get("models.embedding", "BAAI/bge-small-en-v1.5"))
+    resolved_strategy = (strategy or str(config.get("er.blocking.strategy", "union"))).lower()
+    blocking_eval_strategy = "normalized" if resolved_strategy == "combined" else resolved_strategy
+    resolved_k = (
+        k_clusters if k_clusters is not None else int(config.get("er.blocking.k_clusters", 3))
+    )
+    prompt = str(config.get("models.embedding_prompt", ""))
 
     # Resolve dataset list
     if isinstance(dataset_name, str):
@@ -329,6 +506,18 @@ def run_fine_tune(
         output_dir = f"data/models/fine-tuned-{tag_name}-{clean_name}"
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
+
+    # Load base model up front so hard-negative mining can score train splits
+    logger.info(f"Loading base model {model_name} on {device}")
+    model = SentenceTransformer(
+        model_name,
+        device=device,
+        model_card_data=SentenceTransformerModelCardData(
+            language="en",
+            license="apache-2.0",
+            model_name=f"{model_name}-finetuned-{tag_name}",
+        ),
+    )
 
     # 1. Process each dataset: load, partition into train/val/holdout, generate pairs
     all_train_pairs: list[LabeledPair] = []
@@ -373,25 +562,49 @@ def run_fine_tune(
 
         # Dataset-specific seed offsets for pair generation
         ds_seed = seed + ds_idx * 10
+        mined_hard_negatives: list[LabeledPair] = []
+        if hard_negative_ratio > 0.0:
+            train_left = [e for e in splits.train_records if e.id < RIGHT_ID_OFFSET]
+            train_right = [e for e in splits.train_records if e.id >= RIGHT_ID_OFFSET]
+            train_ids = {e.id for e in splits.train_records}
+            train_gold = {
+                (l_id, r_id)
+                for l_id, r_id in benchmark_data.ground_truth
+                if l_id in train_ids and r_id in train_ids
+            }
+            target_hard = int(len(train_gold) * negative_ratio * hard_negative_ratio)
+            if target_hard > 0:
+                mined_hard_negatives = mine_hard_negatives(
+                    train_left,
+                    train_right,
+                    train_gold,
+                    model,
+                    num_negatives=target_hard,
+                    strategy=resolved_strategy,
+                    prompt=prompt,
+                )
+
         train_pairs = generate_labeled_pairs(
             splits.train_records,
             benchmark_data.ground_truth,
             negative_ratio=negative_ratio,
-            strategy=strategy,
+            strategy=resolved_strategy,
             seed=ds_seed,
+            include_aliases=include_aliases,
+            hard_negatives=mined_hard_negatives,
         )
         val_pairs = generate_labeled_pairs(
             splits.val_records,
             benchmark_data.ground_truth,
             negative_ratio=negative_ratio,
-            strategy=strategy,
+            strategy=resolved_strategy,
             seed=ds_seed + 1,
         )
         holdout_pairs = generate_labeled_pairs(
             splits.holdout_records,
             benchmark_data.ground_truth,
             negative_ratio=negative_ratio,
-            strategy=strategy,
+            strategy=resolved_strategy,
             seed=ds_seed + 2,
         )
 
@@ -430,20 +643,6 @@ def run_fine_tune(
 
     train_ds = pairs_to_dataset(all_train_pairs)
     val_ds = pairs_to_dataset(all_val_pairs) if all_val_pairs else train_ds
-
-    prompt = str(config.get("models.embedding_prompt", ""))
-
-    # Load base model
-    logger.info(f"Loading base model {model_name} on {device}")
-    model = SentenceTransformer(
-        model_name,
-        device=device,
-        model_card_data=SentenceTransformerModelCardData(
-            language="en",
-            license="apache-2.0",
-            model_name=f"{model_name}-finetuned-{tag_name}",
-        ),
-    )
 
     # Build validation evaluator for trainer (checkpoint selection on validation, NEVER holdout)
     val_s1 = [(prompt + s if prompt else s) for s in val_ds["sentence1"]] if len(val_ds) > 0 else []
@@ -495,7 +694,8 @@ def run_fine_tune(
             prompt=prompt,
             target_block_size=target_block,
             max_block_size=max_block,
-            strategy=strategy,
+            strategy=blocking_eval_strategy,
+            k_clusters=resolved_k,
         )
 
         dataset_results[ds_name] = DatasetHoldoutResult(
@@ -593,7 +793,8 @@ def run_fine_tune(
             prompt=prompt,
             target_block_size=target_block,
             max_block_size=max_block,
-            strategy=strategy,
+            strategy=blocking_eval_strategy,
+            k_clusters=resolved_k,
         )
 
         res = dataset_results[ds_name]

@@ -92,6 +92,8 @@ def test_every_dataset_budgets_enough_records_for_a_usable_valset() -> None:
         "amazon-google",
         "dblp-acm",
         "dblp-scholar",
+        "opensanctions-pairs",
+        "usorg-bench",
     }
     for name, sizes in expected.items():
         # Sparse datasets need more records for the same number of examples,

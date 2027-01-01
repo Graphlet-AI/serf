@@ -23,6 +23,12 @@ from serf.dspy.schemas import (
     EntitySide,
     GoogleScholarPublication,
     GoogleSoftwareProduct,
+    OpenSanctionsLeftRecord,
+    OpenSanctionsPairsCandidate,
+    OpenSanctionsRightRecord,
+    UsorgBenchCandidate,
+    UsorgLeftRecord,
+    UsorgRightRecord,
     WalmartAmazonCandidate,
     WalmartProduct,
     entity_side,
@@ -115,6 +121,44 @@ WALMART_AMAZON_AMAZON_ROW = {
     "modelno": "152132",
     "price": "12.65",
 }
+OPENSANCTIONS_LEFT_ROW = {
+    "id": "eu-fsf-eu-3298-47",
+    "name": "مثنى حارث سلمان الضاري",
+    "aliases": "Doctor Muthanna Harith Sulayman Al Dari Al-Zawba’; Muthanna Hareth al-Dari",
+    "schema_type": "Person",
+    "birth_date": "1969; 1969-06-16",
+    "countries": "iq; eg; jo",
+    "addresses": "Asas Village, Abu Ghurayb, IRAQ; Amman, JORDAN",
+    "identifiers": "1729765; Ration card number 1729765",
+    "description": "sanction; previous",
+}
+OPENSANCTIONS_RIGHT_ROW = {
+    "id": "unsc-2894441",
+    "name": "MUTHANNA HARITH SALMAN AL-DARI",
+    "aliases": "Muthanna Hareth al-Dari; Muthanna Harith Sulayman Al-Dari Al-Zobai",
+    "schema_type": "Person",
+    "birth_date": "1969-06-16",
+    "countries": "iq; eg; jo",
+    "addresses": "Amman, Jordan; Asas Village, Iraq",
+    "identifiers": "1729765",
+    "description": "sanction",
+}
+USORG_LEFT_ROW = {
+    "id": "r000982c6932b",
+    "name": "REAL Solutions CO LLC",
+    "address": "49 Catherine Street",
+    "city": "Stratford",
+    "state": "CT",
+    "zip5": "06615",
+}
+USORG_RIGHT_ROW = {
+    "id": "r00102d294a94",
+    "name": "DATABASEUSA.COM LLC",
+    "address": "11211 JOHN GALT BLVD",
+    "city": "OMAHA",
+    "state": "NE",
+    "zip5": "68137",
+}
 
 # Scholar.csv opens with a UTF-8 byte order mark, so its first header cell reads
 # as '\ufeff"id"' to a naive CSV reader.
@@ -133,6 +177,10 @@ SIDE_MODELS: list[tuple[type[EntitySide], dict[str, str]]] = [
     (GoogleSoftwareProduct, AMAZON_GOOGLE_GOOGLE_ROW),
     (WalmartProduct, WALMART_ROW),
     (AmazonElectronicsProduct, WALMART_AMAZON_AMAZON_ROW),
+    (OpenSanctionsLeftRecord, OPENSANCTIONS_LEFT_ROW),
+    (OpenSanctionsRightRecord, OPENSANCTIONS_RIGHT_ROW),
+    (UsorgLeftRecord, USORG_LEFT_ROW),
+    (UsorgRightRecord, USORG_RIGHT_ROW),
 ]
 
 BENCHMARK_ARCHIVES: dict[str, tuple[str, str]] = {
@@ -141,6 +189,8 @@ BENCHMARK_ARCHIVES: dict[str, tuple[str, str]] = {
     "abt-buy": ("Abt.csv", "Buy.csv"),
     "amazon-google": ("tableA.csv", "tableB.csv"),
     "walmart-amazon": ("exp_data/tableA.csv", "exp_data/tableB.csv"),
+    "opensanctions-pairs": ("tableA.csv", "tableB.csv"),
+    "usorg-bench": ("tableA.csv", "tableB.csv"),
 }
 
 ARCHIVE_SIDE_MODELS: dict[str, tuple[type[EntitySide], type[EntitySide]]] = {
@@ -149,6 +199,8 @@ ARCHIVE_SIDE_MODELS: dict[str, tuple[type[EntitySide], type[EntitySide]]] = {
     "abt-buy": (AbtProduct, BuyProduct),
     "amazon-google": (AmazonSoftwareProduct, GoogleSoftwareProduct),
     "walmart-amazon": (WalmartProduct, AmazonElectronicsProduct),
+    "opensanctions-pairs": (OpenSanctionsLeftRecord, OpenSanctionsRightRecord),
+    "usorg-bench": (UsorgLeftRecord, UsorgRightRecord),
 }
 
 
@@ -314,6 +366,13 @@ CANDIDATE_CASES: list[tuple[type[Any], dict[str, str], dict[str, str], str]] = [
         "amazon-google",
     ),
     (WalmartAmazonCandidate, WALMART_ROW, WALMART_AMAZON_AMAZON_ROW, "walmart-amazon"),
+    (
+        OpenSanctionsPairsCandidate,
+        OPENSANCTIONS_LEFT_ROW,
+        OPENSANCTIONS_RIGHT_ROW,
+        "opensanctions-pairs",
+    ),
+    (UsorgBenchCandidate, USORG_LEFT_ROW, USORG_RIGHT_ROW, "usorg-bench"),
 ]
 
 

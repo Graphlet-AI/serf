@@ -6,7 +6,7 @@ Lessons learned from the [Eridu](https://github.com/Graphlet-AI/eridu) project �
 
 SERF uses pre-trained sentence-transformer embeddings (`BAAI/bge-small-en-v1.5`) for semantic blocking. While the pre-trained model works well out of the box, fine-tuning on domain-specific labeled pairs can significantly improve blocking quality — putting more true matches in the same blocks.
 
-There is real headroom here: pre-trained blocking recall on the hardest benchmark, Amazon-Google, is 0.65, and every pair blocking misses is one matching can never recover.
+There is real headroom here: pre-trained `name, k=1` blocking recall on Amazon-Google is `0.6705` (and `0.7259` on `usorg-bench`), and every pair blocking misses is one matching can never recover. Combining contrastive fine-tuning (`serf fine-tune`) or multi-view multi-centroid blocking (`union`, `k=3`) closes nearly all of that gap.
 
 Eridu demonstrates the full fine-tuning pipeline: from data preparation through contrastive learning to threshold optimization. The lessons below are directly applicable to SERF's blocking embeddings.
 
@@ -48,7 +48,7 @@ train_idx, test_idx = next(splitter.split(data, groups=data["source"]))
 
 Eridu found that fine-tuned models struggle with **corporate suffixes**: "Inc.", "LLC", "GmbH", "Ltd.", etc. Two companies with the same base name but different corporate endings (e.g., "Alpha Capital LLC" vs "Alpha Capital Partners LLC") can be either the same entity or different entities.
 
-**SERF addresses this** with the `cleanco` library in `serf.block.normalize` for stripping corporate suffixes before embedding, but a fine-tuned model that understands these distinctions would be better.
+**SERF addresses this** in `serf.block.normalize.normalize_for_blocking()` by stripping spelled-out and abbreviated Russian and Ukrainian corporate legal-form prefixes (such as `ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ`, `Товариство з обмеженою відповідальністю`, `ООО`, `ТОВ`, `АО`, `ПАТ`) and transliterating East-Slavic Cyrillic into unified ASCII Latin while leaving non-Slavic English titles intact (applying `cleanco.basename` broadly to English titles regresses software catalogs by stripping `"pc"` from product names). On `opensanctions-pairs` holdout (`seed=42`), surgical Slavic normalization alone lifts Cyrillic Russian/Ukrainian firm blocking recall from `50.0%` (`10/20`) to `85.0%` (`17/20`) at `k=1` and `100.0%` (`20/20`) under `union, k=3`.
 
 **Recommended approach:** Fine-tune with the [CorpWatch subsidiary dataset](https://www.opensanctions.org/datasets/us_corpwatch/) which contains labeled parent/subsidiary relationships where corporate endings matter.
 
@@ -168,14 +168,14 @@ models:
 | **Your ER ground truth**   | Domain-specific        | Varies | Best for your domain  |
 | **DBLP-ACM / Abt-Buy**     | Benchmark pairs        | ~5K    | Good for testing      |
 
-### Expected Impact
+### Measured Impact in SERF (`BAAI/bge-small-en-v1.5`, Disjoint Holdout Splits, `seed=42`)
 
-Based on Eridu's results:
+Measured across SERF's seven benchmarks (full tables in `experiments/embedding-contrastive-finetuning.md` and `experiments/blocking-multicentroid-slavic.md`):
 
-- **Pre-trained model**: ~85% blocking recall (true matches in same block)
-- **Fine-tuned model**: ~95%+ blocking recall with tighter blocks
-- **Training time**: 1-4 hours on a single GPU for 2M pairs
-- **Inference**: No change — same model, same speed
+- **Pre-trained `name, k=1` baseline**: `86.80%` 7-dataset mean Round-1 holdout blocking recall (`67.05%` on `amazon-google`, `72.59%` on `usorg-bench`, `50.0%` on Cyrillic RU/UA firms in `opensanctions-pairs`).
+- **Contrastive fine-tuning (`serf fine-tune`, `name, k=1`)**: lifts 5-dataset Leipzig/DeepMatcher mean holdout blocking recall from `89.55%` to `94.54%` (`+4.99` points; `amazon-google` `67.05% → 90.62%`, `dblp-acm` `99.42% → 99.81%`) while cutting downstream candidate pairs by `13.1%`. `serf fine-tune` also supports `--strategy union`, base-model hard-negative mining (`--hard-negative-ratio`), and alias-pair positive augmentation (`--include-aliases`).
+- **Multi-view multi-centroid `union, k=3` (scaled `nlist`)**: reaches **`99.41%`** 7-dataset mean Round-1 holdout blocking recall (`98.58%` on `amazon-google`, `99.38%` on `usorg-bench`, `100.00%` non-stub and `100.0%` Cyrillic RU/UA firm recall on `opensanctions-pairs`).
+- **Inference**: Same 33M-parameter CPU model (`BAAI/bge-small-en-v1.5`), zero extra neural heads.
 
 ## References
 

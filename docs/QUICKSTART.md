@@ -24,7 +24,7 @@ uv sync --extra dev
 You need API credentials for matching and GEPA optimization:
 
 ```bash
-export GEMINI_API_KEY="your-key-here"          # Gemini 3.5 Flash-Lite teacher / analyze
+export GEMINI_API_KEY="your-key-here"          # Gemini Helium teacher / analyze
 export VERTEX_AI_TOKEN="your-vertex-token"     # GPT OSS 120b student (Vertex AI MaaS)
 export GOOGLE_CLOUD_PROJECT="your-gcp-project"
 ```
@@ -148,13 +148,15 @@ serf benchmark-all
 
 Available datasets:
 
-| Dataset          | Domain        | Difficulty |
-| ---------------- | ------------- | ---------- |
-| `dblp-acm`       | Bibliographic | Easy       |
-| `dblp-scholar`   | Bibliographic | Medium     |
-| `abt-buy`        | Products      | Hard       |
-| `walmart-amazon` | Products      | Hard       |
-| `amazon-google`  | Products      | Hard       |
+| Dataset               | Domain          | Difficulty |
+| --------------------- | --------------- | ---------- |
+| `dblp-acm`            | Bibliographic   | Easy       |
+| `dblp-scholar`        | Bibliographic   | Medium     |
+| `abt-buy`             | Products        | Hard       |
+| `walmart-amazon`      | Products        | Hard       |
+| `amazon-google`       | Products        | Hard       |
+| `opensanctions-pairs` | Sanctions-OSINT | Hard       |
+| `usorg-bench`         | Organizations   | Hard       |
 
 ## Configuration
 
@@ -165,13 +167,16 @@ models:
   embedding: "BAAI/bge-small-en-v1.5" # Embedding model for blocking
   embedding_prompt: "Represent this sentence for searching relevant passages: " # Prefix the bge/e5 families expect
   student: "openai/gpt-oss-120b-maas" # Student/task LM for matching
-  teacher: "gemini/gemini-3.5-flash-lite" # Teacher/reflection LM for GEPA
+  teacher: "gemini/gemini-helium" # Teacher/reflection LM for GEPA
+  teacher_reasoning_effort: "xhigh"
   llm: "${models.student}" # LLM for matching
   analyze_llm: "${models.teacher}" # LLM for analyze
   temperature: 0.0
 
 er:
   blocking:
+    strategy: union # Slavic-normalized name + full-record JSON
+    k_clusters: 3 # Nearest FAISS centroids per entity (scales nlist by k)
     target_block_size: 30 # Target entities per FAISS block
     max_block_size: 100 # Hard cap before splitting
   matching:
@@ -305,14 +310,14 @@ Input Data (CSV/Parquet/Iceberg)
 ## Key Design Decisions
 
 - **Embeddings are for blocking ONLY** — they group similar entities together. All match decisions are made by the LLM.
-- **Name-only embedding** — only the entity name/title is embedded for blocking. Including other fields adds noise. The LLM sees everything during matching.
+- **Multi-view, multi-centroid blocking (`union`, `k=3`)** — SERF defaults to `er.blocking.strategy: union` (Slavic-normalized name view + full-record JSON view) with `k_clusters: 3` nearest FAISS centroids (scaling `nlist` by `k`), reaching `99.41%` mean Round-1 holdout blocking recall across all seven benchmarks. The LLM sees all entity fields during matching.
 - **Subprocess isolation** — PyTorch embedding and FAISS clustering run in separate subprocesses to avoid memory conflicts on macOS (MPS/FAISS segfault).
 - **Iterative convergence** — each round merges obvious duplicates, then re-embeds the smaller dataset for tighter clusters. Stops when reduction per round drops below the threshold.
 - **Complete merge lineage** — every merged entity tracks `source_ids` (which entities were merged) and `source_uuids` (for cross-iteration tracking). No entity is silently dropped.
 
 ## Next Steps
 
-- **Fine-tune the embedding model** for your domain — see [FINE_TUNING.md](FINE_TUNING.md)
+- **Fine-tune the embedding model** for your domain (`serf fine-tune`) — see [FINE_TUNING.md](FINE_TUNING.md)
 - **Scale beyond RAM** with a vector database — see [SCALABILITY.md](SCALABILITY.md)
-- **Optimize prompts** with DSPy MIPROv2 for better matching quality
+- **Optimize prompts** with DSPy GEPA (`serf train`) for better matching quality
 - **Add edge resolution** for knowledge graph deduplication

@@ -93,10 +93,27 @@ contract. Full breakdown in `full-scale-benchmark.md`.
 | Amazon-Google  |           64.53 |         80.3 |        81.69 | -15.8 against end-to-end                              |
 | DBLP-Scholar   |           88.91 |            — |        98.51 | -9.6 against pair classification                      |
 
-**SERF is not state of the art.** It ties the one genuine like-for-like
-comparison on Abt-Buy, sits 1.5 off a ceiling six years of work has crowded
-into a single point on DBLP-ACM, and is well behind on both product tasks. The
-gap is precision in both cases, not recall.
+**SERF is not state of the art on the unsplit full tables with untrained `name, k=1` blocking.** It ties the one genuine like-for-like comparison on Abt-Buy (`92.84` vs `92.9`), sits `1.5` off the ceiling on DBLP-ACM, and trails on both product tasks due to precision.
+
+### Latest multi-centroid (`union, k=3`) blocking and GEPA holdout standings (7 datasets)
+
+Two subsequent changes address blocking recall and matching prompt quality (measured on strictly disjoint `holdout` splits reserved by `sample_random_splits` at `seed=42`, `openai/gpt-oss-120b-maas` student, `gemini/gemini-helium` at `xhigh` reflection teacher, `BAAI/bge-small-en-v1.5` blocker):
+
+- **Round-1 blocking recall (`union, k=3`, scaled `nlist`)** clears SC-Block's `99.5%` threshold on four of seven datasets and reaches **`99.41%` 7-dataset mean** (`dblp-acm 100.00%`, `abt-buy 100.00%`, `walmart-amazon 100.00%`, `dblp-scholar 99.62%`, `usorg-bench 99.38%`, `amazon-google 98.58%`, `opensanctions-pairs 98.26%` overall / `100.00%` non-stub / `100.0%` Cyrillic RU/UA firms). Full table in `experiments/blocking-multicentroid-slavic.md`.
+- **GEPA block-partition F1 (`union, k=3`, `1,405` disjoint holdout blocks)**:
+
+| Dataset (`union, k=3`, `gemini-helium` `xhigh`) | Holdout Blocks | Round-1 Holdout Blocking Recall | Holdout Block F1 (Written → GEPA) | 3-Iteration Holdout `E2E` F1 (`--trained-prompts`) |
+| ----------------------------------------------- | -------------: | ------------------------------: | :-------------------------------: | -------------------------------------------------: |
+| DBLP-ACM                                        |            217 |                         100.00% |          98.89 → 98.84            |                                        not re-run  |
+| Abt-Buy                                         |            152 |                         100.00% |          90.35 → **94.43**        |                                        not re-run  |
+| Amazon-Google                                   |            201 |                          98.58% |          84.76 → 84.76            |                                        not re-run  |
+| Walmart-Amazon                                  |            200 |                         100.00% |          90.49 → **91.83**        |                                        not re-run  |
+| DBLP-Scholar                                    |            204 |                          99.62% |          67.54 → **71.09**        |                                        not re-run  |
+| OpenSanctions Pairs                             |            216 |          98.26% (100% non-stub) |          97.95 → **98.29**        | **97.56** (`P 99.55`, `R 95.65`, `440/2/460`)      |
+| USORG-Bench                                     |            215 |                          99.38% |          91.29 → **94.70**        | **94.44** (`P 93.58`, `R 95.33`, `306/21/321`)     |
+| **7-Dataset Mean**                              |        `1,405` |                      **99.41%** |       **88.75 → 90.56 (+1.81)**   |                                                 —  |
+
+*Protocol note: Holdout block-partition F1 and 3-iteration holdout `E2E` F1 above are measured on the disjoint `holdout` split (`750`–`2,101` records per dataset) and are not directly comparable to the `--eval-split all` full-table column or `PC-full` pair-classification tables. See `experiments/gepa-tuning-results.md` for all teacher comparisons (`Argon`, `Neon`, `Helium large`, `Helium xhigh`).*
 
 An earlier version of this section carried 1,000-record samples and read
 99.26 / 96.65 / 94.67 / 93.18 / 83.90. It warned that the two rows where SERF

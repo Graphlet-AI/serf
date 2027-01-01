@@ -524,3 +524,22 @@ that distinction has to be compared exactly even when everything else is compare
 label 0.26% and 0.018% of their cross products, so a correct match outside the label set
 counts against precision. When SERF's precision on those two looks worse than on abt-buy, a
 share of the gap is the benchmark, not the matcher.
+
+---
+
+## Additional Entity-Disjoint Benchmarks (`opensanctions-pairs` and `usorg-bench`)
+
+SERF also ships loaders, per-dataset DSPy signatures, and disjoint split budgets for two
+newer entity-disjoint real-world benchmarks outside the UW-Madison suite:
+
+| Dataset | Source | Domain | Records (`A x B`) | Gold Pairs | Split Budgets (`train / val / holdout`) | Round-1 Holdout Blocking Recall (`union, k=3`) | 3-Iteration Holdout `E2E` F1 (`union, k=3` + GEPA) |
+| --- | --- | --- | ---: | ---: | --- | ---: | ---: |
+| `opensanctions-pairs` | OpenSanctions Pairs (`arXiv:2603.11051`, analyst-judged split) | sanctions-osint | `3,000 x 3,000` (`6,000`) | `1,956` | `3,600 / 1,200 / 1,200` | `0.9826` (`1.0000` non-stub; `1.0000` Cyrillic RU/UA firms) | `0.9756` (`P 0.9955`, `R 0.9565`, `440/2/460`) |
+| `usorg-bench` | USORG-Bench (`tensorust/usorg-bench@v1.0.1`, leaderboard-allowed columns only) | organizations | `4,760 x 4,760` (`9,520`) | `2,025` | `6,000 / 1,200 / 1,200` | `0.9938` (`319/321`) | `0.9444` (`P 0.9358`, `R 0.9533`, `306/21/321`) |
+
+**Key quirks discovered during profiling and blocking ablations:**
+
+- **`opensanctions-pairs`**: Contains `142` Cyrillic organization gold pairs (`20` non-stub Cyrillic firm pairs in the `1,200`-record holdout split) where spelled-out Russian (`ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ`) and Ukrainian (`Товариство з обмеженою відповідальністю`) legal forms dominate WordPiece tokenization under `BAAI/bge-small-en-v1.5`. Stripping Slavic legal forms and transliterating East-Slavic Cyrillic (`serf.block.normalize.normalize_for_blocking`) lifts Cyrillic firm holdout blocking recall from `50.0%` (`10/20`) to `85.0%` (`17/20`) at `k=1` and `100.0%` (`20/20`) under `union, k=3`. Seventeen of the `460` holdout gold pairs are blank `"Company"` / `"Person"` annotation stubs with empty names, aliases, and identifiers; end-to-end holdout recall on non-stub pairs reaches `440/443` (`99.32%`).
+- **`usorg-bench`**: Organization names frequently abbreviate or reorder words while sharing address, city, state, or zip signals. Under `name, k=1` blocking, Round-1 holdout recall was `0.7259` and 3-iteration end-to-end holdout F1 was `0.8526` (`0.8627` with contrastive + GEPA). Switching to `union, k=3` (`normalized` name + full-record `json`, `k=3`) and retraining GEPA raised Round-1 holdout blocking recall to `0.9938` and 3-iteration end-to-end holdout F1 to `0.9444` (`+0.0817`).
+
+Full logs and commands are recorded in `experiments/blocking-multicentroid-slavic.md` and `experiments/gepa-tuning-results.md`.
